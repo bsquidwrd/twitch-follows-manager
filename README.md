@@ -1,7 +1,42 @@
 # twitch-follows-manager
 
-A tool for managing the channels you follow on Twitch.
+A browser-only tool for reviewing the Twitch channels you follow and working through unfollowing the ones you no longer watch.
 
 ## Status
 
 Early development. Nothing to install or run yet.
+
+## Features
+
+- Log in with Twitch and see every channel you follow, with its profile picture, username, offline image, and follow date.
+- See which channels are live right now, and filter the list to live or offline channels.
+- Sort by follow date.
+- See each channel's latest VOD with its date, or "No VODs" when there isn't one.
+- Select channels and work through them in an unfollow queue. The queue opens each channel in a new tab, then checks that the unfollow went through before marking it done.
+- Keep a history of past queues, so a channel can be found and re-followed later.
+- Clear all saved data with one button.
+
+## Privacy
+
+- **No server.** The app is a static page on GitHub Pages. Your login token and follow list never leave your browser.
+- **Read-only access.** The only permission requested is `user:read:follows`. The app cannot follow, unfollow, chat, or change anything on your account.
+- **Local storage only.** Your login, any unfinished queue, and queue history are saved in your browser so they survive restarts. "Clear all" removes everything the app has stored.
+- **Isolated domain.** The app runs on its own subdomain, so no other site shares its storage.
+
+## Why unfollowing is manual
+
+Twitch removed the API endpoints for following and unfollowing channels in July 2021. No app using the official API can unfollow on your behalf. The queue keeps the manual step as quick as possible: one click to open the channel, one click on Unfollow, and the app tracks the rest.
+
+## How it works
+
+- Hosted on GitHub Pages at `https://follows.bsquidwrd.dev/`.
+- Signs in with Twitch's OAuth PKCE flow, which is built for apps without a server.
+- Uses these Twitch API endpoints:
+  - Get Followed Channels: the follow list, follow dates, and unfollow checks.
+  - Get Users: usernames, profile pictures, and offline images.
+  - Get Streams: live status.
+  - Get Videos: each channel's latest VOD.
+
+## License
+
+[AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html)
