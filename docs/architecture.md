@@ -40,7 +40,7 @@ Each view renders only inside its root element. `ctx` is a `ViewContext`:
 | `api` | Helix client | `get(path, params, { signal })`, `pages(...)`, `getAll(...)` |
 | `user` | `{ id, login, displayName, profileImageUrl }` | The signed-in user |
 | `bus` | `EventTarget` | Shared between the two views; names in `js/events.js` |
-| `signal` | `AbortSignal` | Aborts on sign-out or "Clear all". Pass it to API calls and `runThrottled`, and remove `window`/`document` listeners when it fires. Treat an abort rejection as a quiet stop, not an error |
+| `signal` | `AbortSignal` | Aborts on sign-out, "Clear all", or when the session ends (including sign-out or "Clear all" in another tab). Pass it to API calls and `runThrottled`, and remove `window`/`document` listeners when it fires. Treat an abort rejection as a quiet stop, not an error |
 | `storage` | `AppStorage` | `get(key, fallback)`, `set(key, value)`, `remove(key)`; use `KEYS.*` |
 | `notify` | `(message, { error }) => void` | Shows the shared notice banner |
 
@@ -54,7 +54,7 @@ for await (const page of ctx.api.pages('/channels/followed', { user_id: ctx.user
 
 - Array params become repeated query params. Use `chunk(ids, 100)` from `js/twitch-api.js` for Get Users and Get Streams.
 - `pages` and `getAll` default to `first=100` and follow `pagination.cursor`.
-- A 401 refreshes the token and retries once. If the session cannot be recovered the call rejects with `AuthRequiredError` and the shell already shows the sign-in screen, so views can stop quietly.
+- A 401 retries once: with the stored token when another call already refreshed it, otherwise after a refresh. If the session cannot be recovered the call rejects with `AuthRequiredError` and the shell already shows the sign-in screen, so views can stop quietly.
 - Any other non-2xx response rejects with `HelixError` (`status`, `message`).
 - The client waits when `Ratelimit-Remaining` is nearly empty and retries 429s after `Ratelimit-Reset`.
 
@@ -71,7 +71,14 @@ runThrottled(channels, (ch, { signal }) =>
   });
 ```
 
-Defaults: 600 starts per minute and 4 at a time, which leaves room under Twitch's 800 points per minute for the rest of the app. A failed item is reported through `onItem` and the run continues. `AuthRequiredError` or an abort stops the run and rejects.
+Defaults: 600 starts per minute and 4 at a time, which leaves room under Twitch's 800 points per minute for the rest of the app. A failed item is reported through `onItem` and the run continues. `AuthRequiredError`, an abort, or an exception thrown from `onItem` or `onProgress` stops the run: no lane starts another item, the `signal` handed to in-flight workers aborts with that error, and the run rejects with it once every lane has stopped. Keep `onItem` and `onProgress` from throwing unless stopping the run is what you want.
+
+## Sessions across tabs
+
+- Refresh tokens are single use. Refreshes are single-flight within a tab and serialized across tabs with `navigator.locks` (`inksweep:refresh`) where available. A refresh rejected with 400 or 401 adopts another tab's newer session when one is stored, and otherwise ends the session. Network errors, 5xx, and 429 keep the session.
+- Every "sign in again" condition goes through `auth.endSession()`, which clears `KEYS.auth` and fires `onSessionEnded` once, so the shell shows the sign-in screen and aborts `ctx.signal`. Another tab removing `KEYS.auth` (sign-out or "Clear all") ends this tab's session through the `storage` event.
+- "Clear all" stops the views first, clears local data, then revokes the token with a 12 second timeout. Validate and refresh responses that arrive after that are dropped.
+- The session is validated at startup, hourly, and when the tab becomes visible after more than an hour.
 
 ## Cross-view events
 

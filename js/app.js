@@ -1,9 +1,12 @@
 /**
  * App shell and entry point. Owned by the foundation; Phase 2 views should not need to edit it.
  *
- * Startup: finish a sign-in redirect if present, validate the session (and hourly after),
- * load the signed-in user, show the header, then call each view's init function with a
- * ViewContext. Signing out or "Clear all" aborts ctx.signal so views stop background work.
+ * Startup: finish a sign-in redirect if present, validate the session (hourly after, and when
+ * the tab becomes visible if an hour has passed, since background timers drift), load the
+ * signed-in user, show the header, then call each view's init function with a ViewContext.
+ * Signing out, "Clear all", or a session ending in another tab aborts ctx.signal so views stop
+ * background work. If the user cannot be loaded, the header still shows "Clear all" and a Retry
+ * button.
  */
 
 import { CLIENT_ID, VALIDATE_INTERVAL_MS } from './config.js';
@@ -21,7 +24,7 @@ import { initQueueView } from './views/queue.js';
  * @property {{ id: string, login: string, displayName: string, profileImageUrl: string }} user
  *   The signed-in user.
  * @property {EventTarget} bus  Shared event bus; event names are in js/events.js.
- * @property {AbortSignal} signal  Aborts on sign-out or "Clear all". Pass it to api calls and
+ * @property {AbortSignal} signal  Aborts on sign-out, "Clear all", or when the session ends. Pass it to api calls and
  *   runThrottled, and remove any window/document listeners when it fires.
  * @property {import('./storage.js').AppStorage} storage  Namespaced storage; keys in KEYS.
  * @property {(message: string, options?: { error?: boolean }) => void} notify  Shows a banner.
@@ -34,6 +37,7 @@ const els = {
   accountAvatar: /** @type {HTMLImageElement} */ ($('account-avatar')),
   accountName: $('account-name'),
   clearAll: /** @type {HTMLButtonElement} */ ($('clear-all')),
+  retry: /** @type {HTMLButtonElement} */ ($('retry')),
   notice: $('notice'),
   signedOut: $('signed-out'),
   signIn: /** @type {HTMLButtonElement} */ ($('sign-in')),
@@ -47,6 +51,8 @@ const els = {
 let appSession = null;
 /** @type {ReturnType<typeof setInterval> | null} */
 let validateTimer = null;
+/** When the session was last validated (epoch ms). */
+let lastValidatedAt = 0;
 
 const auth = createAuth({
   storage,
@@ -75,6 +81,7 @@ function showSignedOut(message = '', { error = false } = {}) {
   endAppSession();
   els.loading.hidden = true;
   els.account.hidden = true;
+  els.retry.hidden = true;
   els.signedIn.hidden = true;
   els.signedOut.hidden = false;
   els.signIn.disabled = false;
@@ -86,6 +93,7 @@ function showSignedOut(message = '', { error = false } = {}) {
 function showSignedIn(user) {
   els.loading.hidden = true;
   els.signedOut.hidden = true;
+  els.retry.hidden = true;
   els.accountName.textContent = user.displayName;
   if (user.profileImageUrl) {
     els.accountAvatar.src = user.profileImageUrl;
@@ -111,18 +119,43 @@ async function loadUser() {
   };
 }
 
+/** Account area without a loaded user: just "Clear all" and Retry, so the page is never stuck. */
+function showUserLoadFailed() {
+  els.loading.hidden = true;
+  els.signedOut.hidden = true;
+  els.accountAvatar.hidden = true;
+  els.accountName.textContent = '';
+  els.retry.hidden = false;
+  els.retry.disabled = false;
+  els.account.hidden = false;
+}
+
+function validateNow() {
+  lastValidatedAt = Date.now();
+  return auth.validate();
+}
+
 function startValidationTimer() {
   validateTimer = setInterval(() => {
     // AuthRequiredError already triggers onSessionEnded; network failures keep the session.
-    auth.validate().catch(() => {});
+    validateNow().catch(() => {});
   }, VALIDATE_INTERVAL_MS);
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState !== 'visible' || appSession === null) {
+    return;
+  }
+  if (Date.now() - lastValidatedAt >= VALIDATE_INTERVAL_MS) {
+    validateNow().catch(() => {});
+  }
 }
 
 async function startSignedIn() {
   els.loading.hidden = false;
   let validation;
   try {
-    validation = await auth.validate();
+    validation = await validateNow();
   } catch (error) {
     showSignedOut(error.message, { error: true });
     return;
@@ -138,9 +171,14 @@ async function startSignedIn() {
     if (error instanceof AuthRequiredError) {
       showSignedOut(error.message, { error: true });
     } else {
-      els.loading.hidden = true;
+      showUserLoadFailed();
       notify(`Could not load your Twitch account: ${error.message}`, { error: true });
     }
+    return;
+  }
+  if (auth.getSession() === null) {
+    // The session ended (for example in another tab) while the user was loading.
+    showSignedOut();
     return;
   }
 
@@ -179,8 +217,15 @@ async function onClearAll() {
     return;
   }
   els.clearAll.disabled = true;
-  const { revoked } = await auth.clearAll();
-  els.clearAll.disabled = false;
+  // Stop views and the validate timer before anything is awaited, so nothing in flight keeps
+  // using the session while it is being cleared.
+  endAppSession();
+  let revoked = false;
+  try {
+    ({ revoked } = await auth.clearAll());
+  } finally {
+    els.clearAll.disabled = false;
+  }
   if (revoked) {
     showSignedOut('All data cleared and you are signed out.');
   } else {
@@ -191,9 +236,22 @@ async function onClearAll() {
   }
 }
 
+async function onRetry() {
+  els.retry.disabled = true;
+  notify('');
+  if (auth.getSession() === null) {
+    showSignedOut();
+    return;
+  }
+  els.account.hidden = true;
+  await startSignedIn();
+}
+
 async function main() {
   els.signIn.addEventListener('click', onSignIn);
   els.clearAll.addEventListener('click', onClearAll);
+  els.retry.addEventListener('click', onRetry);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   try {
     await auth.completeSignIn();
