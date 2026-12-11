@@ -1,0 +1,4 @@
+{
+  // Prose is written one paragraph per line and soft-wrapped by the renderer.
+  "MD013": false
+}
