@@ -4,7 +4,7 @@ A browser-only tool for reviewing the Twitch channels you follow and working thr
 
 ## Status
 
-Early development. Nothing to install or run yet.
+Early development. See Development below to run it locally.
 
 ## Features
 
@@ -41,6 +41,22 @@ Twitch removed the API endpoints for following and unfollowing channels in July 
   - Get Users: usernames, profile pictures, and offline images.
   - Get Streams: live status.
   - Get Videos: each channel's latest VOD.
+
+## Development
+
+The app is plain HTML, CSS, and JavaScript modules with no build step and no dependencies. Serve the repo root on port 8080 and open `http://localhost:8080/`. Use exactly that URL: it is the registered Twitch redirect URI, so `127.0.0.1` or another port will fail to sign in.
+
+```bash
+python3 -m http.server 8080
+```
+
+Run the unit tests with Node's built-in test runner:
+
+```bash
+node --test
+```
+
+See [docs/architecture.md](docs/architecture.md) for what each module owns and how the views plug in.
 
 ## License
 
