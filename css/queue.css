@@ -1,1 +1,230 @@
 /* Unfollow queue and history styles. Owned by Phase 2B (js/views/queue.js). */
+
+#queue-view {
+  display: grid;
+  gap: calc(var(--gap) * 1.5);
+}
+
+.queue-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.queue-panel,
+.queue-history {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  scroll-margin-top: var(--gap);
+}
+
+.queue-heading {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.queue-heading:focus,
+.queue-choice-heading:focus {
+  outline: none;
+}
+
+.queue-heading:focus-visible,
+.queue-choice-heading:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.queue-progress-text {
+  margin: 0;
+  font-weight: 600;
+}
+
+.queue-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.queue-counts,
+.queue-login {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.queue-choice {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.queue-choice-heading {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.queue-choice p {
+  margin: 0;
+}
+
+.queue-current {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.queue-current-channel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.queue-current-names {
+  min-width: 0;
+}
+
+.queue-current-name {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.queue-status {
+  margin: 0;
+}
+
+.queue-status-followed,
+.queue-status-error {
+  color: var(--danger);
+}
+
+.queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#queue-view a.button {
+  display: inline-block;
+  text-decoration: none;
+}
+
+#queue-view a.button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.queue-avatar {
+  display: block;
+  flex: none;
+  border-radius: 50%;
+  background: var(--border);
+  object-fit: cover;
+}
+
+.queue-current .queue-avatar {
+  width: 72px;
+  height: 72px;
+}
+
+.queue-item .queue-avatar,
+.history-channel .queue-avatar {
+  width: 32px;
+  height: 32px;
+}
+
+.queue-list-wrap summary,
+.history-entry summary {
+  cursor: pointer;
+}
+
+.queue-list,
+.history-list,
+.history-channels {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.queue-item,
+.history-channel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.queue-item.is-current {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.queue-item-done .queue-item-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.queue-item-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.queue-badge {
+  font-size: 0.8rem;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.queue-badge-done {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.history-entry {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.history-date {
+  font-weight: 600;
+  margin-right: 12px;
+}
+
+.history-counts {
+  color: var(--muted);
+}
+
+.history-link {
+  color: var(--accent);
+}
+
+.history-entry .queue-actions {
+  margin-top: 8px;
+}
+
+@media (max-width: 600px) {
+  .queue-actions .button {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
