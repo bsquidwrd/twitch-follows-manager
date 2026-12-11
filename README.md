@@ -1,4 +1,4 @@
-# twitch-follows-manager
+# Ink Sweep
 
 A browser-only tool for reviewing the Twitch channels you follow and working through unfollowing the ones you no longer watch.
 
