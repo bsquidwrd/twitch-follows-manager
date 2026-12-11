@@ -75,3 +75,19 @@ export function virtualClock(start = 1_000_000) {
   };
   return clock;
 }
+
+/** A promise with its resolve function exposed, for holding a fake response until a test is ready. */
+export function deferred() {
+  let resolve;
+  const promise = new Promise((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+/** Lets every queued microtask and immediate run. */
+export async function flush(rounds = 20) {
+  for (let i = 0; i < rounds; i += 1) {
+    await new Promise((r) => setImmediate(r));
+  }
+}

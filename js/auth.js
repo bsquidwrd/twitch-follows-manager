@@ -8,8 +8,18 @@
  *      OAuth parameters from the address bar.
  *
  * Public-client refresh tokens are single use, so refresh() is single-flight (concurrent callers
- * share one request) and always saves the new refresh token. When a refresh fails the session is
- * dropped and onSessionEnded fires, which sends the user back to the sign-in screen.
+ * share one request), serialized across tabs with navigator.locks when available, and always
+ * saves the new refresh token. A refresh that Twitch rejects with 400 or 401 ends the session,
+ * unless another tab already rotated the token, in which case that tab's session is adopted.
+ * Other failures (network, 5xx, 429) keep the session so a later call can retry.
+ *
+ * Every "you must sign in again" condition goes through endSession(), which removes the session
+ * and fires onSessionEnded once. Another tab removing the session (sign-out or Clear all) is
+ * picked up through the storage event and ends this tab's session the same way.
+ *
+ * A generation counter moves whenever the session is ended, signed out, or cleared. Validate
+ * and refresh results that arrive after it moved are dropped, so a slow response can never
+ * write tokens back after Clear all.
  *
  * Everything that touches the browser (fetch, location, history, storage, clock) is injected so
  * the logic can run under node --test.
@@ -24,7 +34,7 @@ import {
   VALIDATE_URL,
   redirectUri,
 } from './config.js';
-import { KEYS } from './storage.js';
+import { KEYS, PREFIX } from './storage.js';
 import { challengeFromVerifier, generateState, generateVerifier } from './pkce.js';
 
 /** Refresh this long before the access token's stated expiry. */
@@ -32,6 +42,12 @@ const EXPIRY_MARGIN_MS = 60 * 1000;
 
 /** A pending sign-in older than this is ignored (Twitch codes expire after 10 minutes). */
 const PKCE_MAX_AGE_MS = 15 * 60 * 1000;
+
+/** Give up on the revoke call after this long so Clear all can always finish. */
+const REVOKE_TIMEOUT_MS = 12 * 1000;
+
+/** navigator.locks name that serializes token refreshes across tabs. */
+const REFRESH_LOCK = 'inksweep:refresh';
 
 /** Thrown when the user has to sign in again. `message` is safe to show. */
 export class AuthRequiredError extends Error {
@@ -133,8 +149,14 @@ export function stripOAuthParams(href) {
  * @param {{ href: string, origin: string, assign: (url: string) => void }} [deps.location]
  * @param {{ replaceState: (data: any, unused: string, url: string) => void }} [deps.history]
  * @param {() => number} [deps.now]
- * @param {(error: AuthRequiredError) => void} [deps.onSessionEnded]  Called once whenever a stored
- *   session is dropped because it could not be refreshed.
+ * @param {(error: AuthRequiredError) => void} [deps.onSessionEnded]  Called once when a session
+ *   this tab was using ends without the user asking (refresh rejected, token revoked, or signed
+ *   out in another tab). Not called for signOut() or clearAll().
+ * @param {{ request: (name: string, callback: () => Promise<any>) => Promise<any> } | null} [deps.locks]
+ *   navigator.locks, used to serialize refreshes across tabs. Refreshes are only single-flight
+ *   within this tab when it is missing.
+ * @param {EventTarget | null} [deps.events]  Where "storage" events arrive (window).
+ * @param {number} [deps.revokeTimeoutMs]
  */
 export function createAuth({
   storage,
@@ -143,9 +165,16 @@ export function createAuth({
   history = globalThis.history,
   now = () => Date.now(),
   onSessionEnded = () => {},
+  locks = globalThis.navigator?.locks ?? null,
+  events = typeof globalThis.addEventListener === 'function' ? globalThis : null,
+  revokeTimeoutMs = REVOKE_TIMEOUT_MS,
 }) {
   /** @type {Promise<Session> | null} */
   let refreshing = null;
+  /** Moves on endSession, signOut, and clearAll; stale async results compare against it. */
+  let generation = 0;
+  /** True while this tab has seen a session that has not ended; makes onSessionEnded fire once. */
+  let live = false;
 
   /** @returns {Session | null} */
   function getSession() {
@@ -153,6 +182,7 @@ export function createAuth({
     if (!session || typeof session.accessToken !== 'string' || typeof session.refreshToken !== 'string') {
       return null;
     }
+    live = true;
     return session;
   }
 
@@ -167,23 +197,50 @@ export function createAuth({
       login: previous?.login ?? null,
     };
     storage.set(KEYS.auth, session);
+    live = true;
     return session;
   }
 
+  /**
+   * The one path for "the user must sign in again": removes the stored session and fires
+   * onSessionEnded once for the session this tab was using.
+   *
+   * @param {AuthRequiredError} [error]
+   * @returns {AuthRequiredError} The error, so callers can `throw endSession()`.
+   */
   function endSession(error = new AuthRequiredError()) {
-    const hadSession = getSession() !== null;
+    const wasLive = live || getSession() !== null;
+    generation += 1;
+    live = false;
     storage.remove(KEYS.auth);
-    if (hadSession) {
+    if (wasLive) {
       onSessionEnded(error);
     }
     return error;
   }
 
-  async function postForm(url, fields) {
+  events?.addEventListener('storage', (event) => {
+    // key is null when another tab called localStorage.clear().
+    const key = /** @type {StorageEvent} */ (event).key;
+    if ((key === PREFIX + KEYS.auth || key === null) && getSessionQuietly() === null) {
+      endSession(new AuthRequiredError('You were signed out in another tab. Sign in again to continue.'));
+    }
+  });
+
+  /** Reads the stored session without marking it as live. */
+  function getSessionQuietly() {
+    const wasLive = live;
+    const session = getSession();
+    live = wasLive;
+    return session;
+  }
+
+  async function postForm(url, fields, signal) {
     return fetchFn(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(fields).toString(),
+      signal,
     });
   }
 
@@ -246,35 +303,78 @@ export function createAuth({
     return true;
   }
 
-  /** @returns {Promise<Session>} Throws AuthRequiredError when the user must sign in again. */
+  /**
+   * Gets a new access token with the stored refresh token.
+   *
+   * @returns {Promise<Session>} Throws AuthRequiredError when the user must sign in again, or a
+   *   plain Error when Twitch could not be reached or answered with a retryable status.
+   */
   function refresh() {
     if (refreshing) {
       return refreshing;
     }
-    refreshing = (async () => {
-      const current = getSession();
-      if (!current) {
-        throw new AuthRequiredError();
-      }
-      let res;
-      try {
-        res = await postForm(TOKEN_URL, {
-          client_id: CLIENT_ID,
-          grant_type: 'refresh_token',
-          refresh_token: current.refreshToken,
-        });
-      } catch {
-        // Network failure: keep the session so a later attempt can still use the refresh token.
-        throw new Error('Could not reach Twitch to refresh your sign-in.');
-      }
-      if (!res.ok) {
-        throw endSession();
-      }
-      return saveTokens(await res.json(), current);
-    })().finally(() => {
+    const gen = generation;
+    const seen = getSession();
+    const run = () => refreshLocked(gen, seen);
+    refreshing = (locks ? locks.request(REFRESH_LOCK, run) : run()).finally(() => {
       refreshing = null;
     });
     return refreshing;
+  }
+
+  /**
+   * @param {number} gen  The generation when refresh() was called.
+   * @param {Session | null} seen  The session when refresh() was called, before waiting for the lock.
+   */
+  async function refreshLocked(gen, seen) {
+    if (gen !== generation) {
+      throw new AuthRequiredError();
+    }
+    const current = getSession();
+    if (!current) {
+      throw endSession();
+    }
+    if (seen && current.refreshToken !== seen.refreshToken) {
+      // Another tab refreshed while this one waited for the lock.
+      return current;
+    }
+    let res;
+    try {
+      res = await postForm(TOKEN_URL, {
+        client_id: CLIENT_ID,
+        grant_type: 'refresh_token',
+        refresh_token: current.refreshToken,
+      });
+    } catch {
+      // Network failure: keep the session so a later attempt can still use the refresh token.
+      throw new Error('Could not reach Twitch to refresh your sign-in.');
+    }
+    if (gen !== generation) {
+      throw new AuthRequiredError();
+    }
+    if (res.status === 400 || res.status === 401) {
+      const latest = getSession();
+      if (latest && latest.refreshToken !== current.refreshToken) {
+        // Refresh tokens are single use: another tab spent this one first and stored the result.
+        return latest;
+      }
+      throw endSession();
+    }
+    if (!res.ok) {
+      throw new Error(`Twitch could not refresh your sign-in (HTTP ${res.status}). Try again shortly.`);
+    }
+    const body = await res.json();
+    if (gen !== generation) {
+      throw new AuthRequiredError();
+    }
+    const latest = getSession();
+    if (!latest) {
+      throw endSession();
+    }
+    if (latest.refreshToken !== current.refreshToken) {
+      return latest;
+    }
+    return saveTokens(body, latest);
   }
 
   /**
@@ -285,7 +385,7 @@ export function createAuth({
   async function getAccessToken() {
     const session = getSession();
     if (!session) {
-      throw new AuthRequiredError('You are not signed in.');
+      throw endSession(new AuthRequiredError('You are not signed in.'));
     }
     if (now() >= session.expiresAt - EXPIRY_MARGIN_MS) {
       return (await refresh()).accessToken;
@@ -306,15 +406,18 @@ export function createAuth({
    *   the session is no longer valid.
    */
   async function validate() {
+    const gen = generation;
     let session = getSession();
     if (!session) {
-      throw new AuthRequiredError('You are not signed in.');
+      throw endSession(new AuthRequiredError('You are not signed in.'));
     }
     let res;
     try {
       res = await requestValidation(session.accessToken);
-      if (res.status === 401) {
-        session = await refresh();
+      if (res.status === 401 && gen === generation) {
+        const stored = getSession();
+        // Another call may already have refreshed; try its token before spending the refresh token.
+        session = stored && stored.accessToken !== session.accessToken ? stored : await refresh();
         res = await requestValidation(session.accessToken);
       }
     } catch (error) {
@@ -323,6 +426,9 @@ export function createAuth({
       }
       return null;
     }
+    if (gen !== generation) {
+      throw new AuthRequiredError();
+    }
     if (res.status === 401) {
       throw endSession();
     }
@@ -330,47 +436,63 @@ export function createAuth({
       return null;
     }
     const body = await res.json();
-    const latest = getSession() ?? session;
-    storage.set(KEYS.auth, {
-      ...latest,
-      userId: body.user_id,
-      login: body.login,
-      scopes: body.scopes ?? latest.scopes,
-      expiresAt: now() + Number(body.expires_in ?? 0) * 1000,
-    });
-    return {
+    const info = {
       userId: body.user_id,
       login: body.login,
       scopes: body.scopes ?? [],
       expiresIn: Number(body.expires_in ?? 0),
     };
+    const latest = getSession();
+    if (gen !== generation || !latest) {
+      throw new AuthRequiredError();
+    }
+    // Only record the expiry when the stored token is still the one that was validated.
+    if (latest.accessToken === session.accessToken) {
+      storage.set(KEYS.auth, {
+        ...latest,
+        userId: body.user_id,
+        login: body.login,
+        scopes: body.scopes ?? latest.scopes,
+        expiresAt: now() + info.expiresIn * 1000,
+      });
+    }
+    return info;
   }
 
   /** Drops the stored session without contacting Twitch. */
   function signOut() {
+    generation += 1;
+    live = false;
     storage.remove(KEYS.auth);
   }
 
   /**
-   * "Clear all": revoke the access token with Twitch, then remove every app key. Local data is
-   * cleared even when the revoke fails.
+   * "Clear all": remove every app key, then revoke the access token with Twitch. Local data is
+   * cleared first, so it is gone even when the revoke fails or hangs (it times out after
+   * revokeTimeoutMs).
    *
    * @returns {Promise<{ revoked: boolean }>} revoked is false when a token existed but Twitch
    *   could not revoke it (also true when there was nothing to revoke).
    */
   async function clearAll() {
-    const session = getSession();
+    const session = getSessionQuietly();
+    generation += 1;
+    live = false;
+    storage.clearAll();
     let revoked = true;
     if (session) {
       try {
-        const res = await postForm(REVOKE_URL, { client_id: CLIENT_ID, token: session.accessToken });
+        const res = await postForm(
+          REVOKE_URL,
+          { client_id: CLIENT_ID, token: session.accessToken },
+          AbortSignal.timeout(revokeTimeoutMs),
+        );
         // 400 "Invalid token" means the token is already unusable, which is the goal.
         revoked = res.ok || res.status === 400;
       } catch {
         revoked = false;
       }
     }
-    storage.clearAll();
     return { revoked };
   }
 
@@ -381,6 +503,7 @@ export function createAuth({
     getAccessToken,
     refresh,
     validate,
+    endSession,
     signOut,
     clearAll,
   };
