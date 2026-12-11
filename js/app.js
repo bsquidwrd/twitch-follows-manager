@@ -1,10 +1,10 @@
 /**
- * App shell and entry point. Owned by the foundation; Phase 2 views should not need to edit it.
+ * App shell and entry point.
  *
  * Startup: finish a sign-in redirect if present, validate the session (hourly after, and when
  * the tab becomes visible if an hour has passed, since background timers drift), load the
  * signed-in user, show the header, then call each view's init function with a ViewContext.
- * Signing out, "Clear all", or a session ending in another tab aborts ctx.signal so views stop
+ * "Clear all", the session ending, or "Clear all" in another tab aborts ctx.signal so views stop
  * background work. If the user cannot be loaded, the header still shows "Clear all" and a Retry
  * button.
  */
@@ -24,7 +24,7 @@ import { initQueueView } from './views/queue.js';
  * @property {{ id: string, login: string, displayName: string, profileImageUrl: string }} user
  *   The signed-in user.
  * @property {EventTarget} bus  Shared event bus; event names are in js/events.js.
- * @property {AbortSignal} signal  Aborts on sign-out, "Clear all", or when the session ends. Pass it to api calls and
+ * @property {AbortSignal} signal  Aborts on "Clear all" or when the session ends. Pass it to api calls and
  *   runThrottled, and remove any window/document listeners when it fires.
  * @property {import('./storage.js').AppStorage} storage  Namespaced storage; keys in KEYS.
  * @property {(message: string, options?: { error?: boolean }) => void} notify  Shows a banner.
@@ -227,7 +227,7 @@ async function onClearAll() {
     els.clearAll.disabled = false;
   }
   if (revoked) {
-    showSignedOut('All data cleared and you are signed out.');
+    showSignedOut('All data cleared, Ink Sweep\'s access token revoked (or already expired), and you are signed out.');
   } else {
     showSignedOut(
       'Local data cleared and you are signed out, but Twitch could not be reached to revoke access. You can disconnect Ink Sweep under Connections in your Twitch settings.',

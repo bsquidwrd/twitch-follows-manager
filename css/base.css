@@ -1,6 +1,6 @@
 /*
  * Base styles shared by every view. View-specific rules belong in their own files
- * (css/follows.css for Phase 2A, css/queue.css for Phase 2B), linked from index.html.
+ * (css/follows.css and css/queue.css), linked from index.html.
  */
 
 :root {

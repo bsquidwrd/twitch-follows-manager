@@ -1,5 +1,5 @@
 /**
- * Follow list view. Owned by Phase 2A (with css/follows.css and js/views/follows-model.js).
+ * Follow list view (with css/follows.css and js/views/follows-model.js).
  *
  * Loads Get Followed Channels (all pages), enriches with Get Users and Get Streams (100 ids per
  * call), renders rows with filter / search / sort and selection, fetches each channel's latest

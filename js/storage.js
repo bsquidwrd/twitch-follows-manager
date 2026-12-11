@@ -9,8 +9,8 @@
  * Key ownership (add new keys here so "Clear all" and reviewers can see them in one place):
  *   KEYS.auth     foundation (js/auth.js): tokens and user id
  *   KEYS.pkce     foundation (js/auth.js): verifier and state during the sign-in redirect
- *   KEYS.queue    Phase 2B (js/views/queue.js): the in-progress unfollow queue
- *   KEYS.history  Phase 2B (js/views/queue.js): finished queues
+ *   KEYS.queue    js/views/queue.js: the in-progress unfollow queue
+ *   KEYS.history  js/views/queue.js: finished queues
  */
 
 export const PREFIX = 'inksweep:';

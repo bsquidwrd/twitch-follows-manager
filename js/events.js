@@ -1,6 +1,6 @@
 /**
  * Event names for the shared bus (ctx.bus, an EventTarget) that lets the follow list view
- * (Phase 2A) and the unfollow queue view (Phase 2B) talk without importing each other.
+ * and the unfollow queue view talk without importing each other.
  *
  * A channel passed between views always has this shape:
  *   @typedef {{ id: string, login: string, displayName: string, profileImageUrl: string }} Channel
