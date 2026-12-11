@@ -2,7 +2,9 @@
  * Minimal Twitch Helix client.
  *
  * - Sends Client-Id and a Bearer user token on every request.
- * - On 401, refreshes the token once and retries once.
+ * - On 401, retries once: with the stored token if another call already refreshed it, otherwise
+ *   with a freshly refreshed one. A second 401 ends the session through auth.endSession(), so
+ *   the shell shows the sign-in screen.
  * - Tracks Ratelimit-Remaining / Ratelimit-Reset from each response and waits for the bucket to
  *   reset when it is nearly empty. On 429 it waits until Ratelimit-Reset (or backs off
  *   exponentially when the header is missing) and retries.
@@ -75,7 +77,11 @@ export function buildUrl(baseUrl, path, params = {}) {
 
 /**
  * @param {object} deps
- * @param {{ getAccessToken: () => Promise<string>, refresh: () => Promise<{ accessToken: string }> }} deps.auth
+ * @param {{
+ *   getAccessToken: () => Promise<string>,
+ *   refresh: () => Promise<{ accessToken: string }>,
+ *   endSession?: () => Error,
+ * }} deps.auth
  * @param {string} deps.clientId
  * @param {typeof fetch} [deps.fetch]
  * @param {(ms: number, signal?: AbortSignal) => Promise<void>} [deps.sleep]
@@ -144,11 +150,13 @@ export function createHelixClient({
 
       if (res.status === 401 && !refreshed) {
         refreshed = true;
-        token = (await auth.refresh()).accessToken;
+        const stored = await auth.getAccessToken();
+        // A different stored token means another call refreshed while this one was in flight.
+        token = stored !== token ? stored : (await auth.refresh()).accessToken;
         continue;
       }
       if (res.status === 401) {
-        throw new AuthRequiredError();
+        throw auth.endSession ? auth.endSession() : new AuthRequiredError();
       }
       if (res.status === 429 && rateLimited < MAX_429_RETRIES) {
         rateLimited += 1;

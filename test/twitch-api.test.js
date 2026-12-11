@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { AuthRequiredError } from '../js/auth.js';
 import { HelixError, buildUrl, chunk, createHelixClient } from '../js/twitch-api.js';
-import { fakeFetch, virtualClock } from './helpers.js';
+import { deferred, fakeFetch, virtualClock } from './helpers.js';
 
 function fakeAuth() {
   const auth = {
@@ -126,4 +126,30 @@ test('pages honours a caller-supplied first', async () => {
     assert.deepEqual(page, []);
   }
   assert.equal(new URL(fetch.calls[0].url).searchParams.get('first'), '1');
+});
+
+test('a second 401 ends the session through auth.endSession', async () => {
+  const { api, auth } = client(() => ({ status: 401 }));
+  let ended = 0;
+  auth.endSession = () => {
+    ended += 1;
+    return new AuthRequiredError();
+  };
+  await assert.rejects(api.get('/users'), AuthRequiredError);
+  assert.equal(ended, 1);
+});
+
+test('a 401 after another request already refreshed retries with the stored token', async () => {
+  const gate = deferred();
+  const { api, auth, fetch } = client(async (_url, init, n) => {
+    if (n === 2) await gate.promise;
+    return init.headers.Authorization === 'Bearer t1' ? { status: 401 } : { body: { data: [] } };
+  });
+  const first = api.get('/users');
+  const second = api.get('/users');
+  await first;
+  gate.resolve();
+  await second;
+  assert.equal(auth.refreshes, 1);
+  assert.equal(fetch.calls.at(-1).init.headers.Authorization, 'Bearer t2');
 });
