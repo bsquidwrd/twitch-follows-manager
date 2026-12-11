@@ -3,7 +3,9 @@
  *
  * Task starts are spaced evenly so no more than `perMinute` start in any minute, with at most
  * `concurrency` running at once. A failing item does not stop the run: its error is recorded and
- * reported through onItem. An AuthRequiredError or an abort does stop the run.
+ * reported through onItem. An AuthRequiredError, an abort, or an exception thrown by onItem or
+ * onProgress stops the run: every lane stops starting work, the signal passed to in-flight
+ * workers aborts with that error, and the run rejects with it once all lanes have stopped.
  *
  * The default of 600 starts per minute leaves headroom under Twitch's 800 points per minute for
  * the rest of the app (the follow list, live status, unfollow checks). The Helix client also
@@ -67,9 +69,25 @@ export async function runThrottled(items, worker, options = {}) {
 
   onProgress({ done, total });
 
+  // Workers and sleeps get this signal so one lane's fatal error stops the others' work too.
+  const stop = new AbortController();
+  const onAbort = () => stop.abort(signal.reason);
+  if (signal?.aborted) {
+    onAbort();
+  } else {
+    signal?.addEventListener('abort', onAbort, { once: true });
+  }
+
+  function fail(err) {
+    if (fatal === null) {
+      fatal = err;
+      stop.abort(err);
+    }
+  }
+
   async function lane() {
     while (next < total && fatal === null) {
-      signal?.throwIfAborted();
+      stop.signal.throwIfAborted();
       const index = next;
       next += 1;
 
@@ -78,9 +96,9 @@ export async function runThrottled(items, worker, options = {}) {
       nextStartAt = slot + interval;
       const wait = slot - now();
       if (wait > 0) {
-        await sleep(wait, signal);
+        await sleep(wait, stop.signal);
       }
-      signal?.throwIfAborted();
+      stop.signal.throwIfAborted();
       if (fatal !== null) {
         return;
       }
@@ -89,13 +107,15 @@ export async function runThrottled(items, worker, options = {}) {
       let value;
       let error;
       try {
-        value = await worker(item, { signal, index });
+        value = await worker(item, { signal: stop.signal, index });
       } catch (err) {
-        if (signal?.aborted || (err && err.name === 'AuthRequiredError')) {
-          fatal = fatal ?? err;
+        if (stop.signal.aborted || (err && err.name === 'AuthRequiredError')) {
           throw err;
         }
         error = err;
+      }
+      if (fatal !== null) {
+        return;
       }
       results[index] = error === undefined ? { item, value } : { item, error };
       done += 1;
@@ -104,8 +124,17 @@ export async function runThrottled(items, worker, options = {}) {
     }
   }
 
-  const lanes = Array.from({ length: Math.max(1, Math.min(concurrency, total)) }, lane);
-  await Promise.all(lanes);
+  const lanes = Array.from({ length: Math.max(1, Math.min(concurrency, total)) }, () =>
+    lane().catch(fail),
+  );
+  try {
+    await Promise.all(lanes);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+  if (fatal !== null) {
+    throw signal?.aborted ? signal.reason : fatal;
+  }
   signal?.throwIfAborted();
   return results;
 }

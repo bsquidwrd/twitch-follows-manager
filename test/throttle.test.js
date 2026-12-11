@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { AuthRequiredError } from '../js/auth.js';
 import { runThrottled } from '../js/throttle.js';
-import { virtualClock } from './helpers.js';
+import { flush, virtualClock } from './helpers.js';
 
 test('starts are spaced to stay under perMinute and progress is reported', async () => {
   const clock = virtualClock(0);
@@ -114,4 +114,55 @@ test('an empty list resolves immediately', async () => {
   const progress = [];
   assert.deepEqual(await runThrottled([], async () => 1, { onProgress: (p) => progress.push(p) }), []);
   assert.deepEqual(progress, [{ done: 0, total: 0 }]);
+});
+
+test('a throwing onItem rejects the run and stops every lane', async () => {
+  const clock = virtualClock(0);
+  const started = [];
+  const run = runThrottled(
+    Array.from({ length: 20 }, (_, i) => i),
+    async (item) => {
+      started.push(item);
+      await clock.sleep(item === 0 ? 0 : 300);
+      return item;
+    },
+    {
+      perMinute: 600,
+      concurrency: 3,
+      sleep: clock.sleep,
+      now: clock.now,
+      onItem: (item) => {
+        if (item === 0) throw new Error('render failed');
+      },
+    },
+  );
+  await assert.rejects(run, /render failed/);
+  const startedAtReject = started.length;
+  await flush(200);
+  assert.equal(started.length, startedAtReject, 'no lane starts work after the run rejected');
+  assert.ok(startedAtReject < 20);
+});
+
+test('a throwing onProgress rejects the run and stops every lane', async () => {
+  const started = [];
+  await assert.rejects(
+    runThrottled(
+      Array.from({ length: 20 }, (_, i) => i),
+      async (item) => {
+        started.push(item);
+        await new Promise((r) => setTimeout(r, 2));
+      },
+      {
+        perMinute: 1_000_000,
+        concurrency: 3,
+        onProgress: ({ done }) => {
+          if (done === 1) throw new Error('progress failed');
+        },
+      },
+    ),
+    /progress failed/,
+  );
+  const startedAtReject = started.length;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(started.length, startedAtReject);
 });
