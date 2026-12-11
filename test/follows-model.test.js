@@ -201,6 +201,20 @@ test('mapVodResult maps a found VOD', () => {
   });
 });
 
+test('mapVodResult drops VOD links that are not https on www.twitch.tv', () => {
+  for (const url of [
+    'javascript:alert(1)',
+    'http://www.twitch.tv/videos/1',
+    'https://evil.invalid/videos/1',
+    'not a url',
+  ]) {
+    const state = mapVodResult({ data: [{ url, created_at: '2026-12-01T00:00:00Z' }] });
+    assert.equal(state.status, 'found');
+    assert.equal(state.url, '');
+    assert.equal(state.date, '2026-12-01T00:00:00Z');
+  }
+});
+
 test('mapVodResult maps an empty response to none', () => {
   assert.deepEqual(mapVodResult({ data: [], pagination: {} }), { status: 'none' });
   assert.deepEqual(mapVodResult({}), { status: 'none' });

@@ -196,7 +196,24 @@ export function selectedQueueChannels(rows, selected) {
 }
 
 /**
- * Maps one Get Videos result (or its error) to a VOD state.
+ * Returns the URL if it is an https link on www.twitch.tv, otherwise an empty string, so data
+ * from the API can never become a `javascript:` or off-site link.
+ *
+ * @param {string} url
+ * @returns {string}
+ */
+export function safeTwitchUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.hostname === 'www.twitch.tv' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Maps one Get Videos result (or its error) to a VOD state. A found VOD whose URL fails
+ * `safeTwitchUrl` keeps its date but gets an empty `url`, and renders without a link.
  *
  * @param {{ data?: Array<{ url?: string, created_at?: string, published_at?: string, title?: string }> } | undefined} body
  * @param {unknown} [error]
@@ -213,7 +230,7 @@ export function mapVodResult(body, error) {
   }
   return {
     status: 'found',
-    url: video.url,
+    url: safeTwitchUrl(video.url),
     date: video.created_at || video.published_at || '',
     title: video.title || '',
   };

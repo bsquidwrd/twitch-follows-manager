@@ -139,6 +139,8 @@ export function initFollowsView(root, ctx) {
   let rows = [];
   /** @type {Set<string>} */
   let selected = new Set();
+  // Channels reported unfollowed, kept so a load that was already in flight can't bring them back.
+  const removedIds = new Set();
   const controls = { filter: FILTERS.all, query: '', sort: SORTS.newest };
   /** @type {Map<string, { li: HTMLElement, checkbox: HTMLInputElement, vod: HTMLElement }>} */
   const rowEls = new Map();
@@ -257,6 +259,8 @@ export function initFollowsView(root, ctx) {
       cell.replaceChildren(el('span', { className: 'follows-spinner', 'aria-hidden': 'true' }), 'Loading VOD...');
     } else if (vod.status === 'none') {
       cell.replaceChildren('No VODs');
+    } else if (vod.status === 'found' && !vod.url) {
+      cell.replaceChildren(`Latest VOD: ${formatDate(vod.date)}`);
     } else if (vod.status === 'found') {
       const link = el('a', {
         href: vod.url,
@@ -413,6 +417,7 @@ export function initFollowsView(root, ctx) {
     (event) => {
       const ids = /** @type {CustomEvent<{ ids: string[] }>} */ (event).detail?.ids ?? [];
       if (ids.length === 0) return;
+      for (const id of ids) removedIds.add(id);
       ({ rows, selected } = removeChannels(rows, selected, ids));
       for (const id of ids) {
         rowEls.get(id)?.li.remove();
@@ -434,12 +439,15 @@ export function initFollowsView(root, ctx) {
     try {
       await runThrottled(
         targets,
-        (row, { signal: itemSignal }) =>
-          ctx.api.get(
-            '/videos',
-            { user_id: row.id, first: 1, sort: 'time', type: 'archive' },
-            { signal: itemSignal },
-          ),
+        // Skip channels unfollowed since the run started; there is no row left to fill in.
+        async (row, { signal: itemSignal }) =>
+          removedIds.has(row.id)
+            ? null
+            : ctx.api.get(
+                '/videos',
+                { user_id: row.id, first: 1, sort: 'time', type: 'archive' },
+                { signal: itemSignal },
+              ),
         {
           signal,
           onProgress: ({ done, total }) => {
@@ -465,8 +473,8 @@ export function initFollowsView(root, ctx) {
     progress.hidden = true;
     progressText.textContent =
       failed === 0
-        ? `Latest VODs loaded for ${targets.length} channels.`
-        : `Latest VODs loaded. ${failed} of ${targets.length} could not be loaded.`;
+        ? 'Latest VODs loaded.'
+        : `Latest VODs loaded. ${failed} could not be loaded.`;
   }
 
   // Initial load.
@@ -476,7 +484,7 @@ export function initFollowsView(root, ctx) {
     status.textContent = 'Loading your follows...';
     status.classList.remove('is-error');
     try {
-      rows = await loadChannels(ctx);
+      rows = (await loadChannels(ctx)).filter((row) => !removedIds.has(row.id));
     } catch (error) {
       if (isQuietStop(error, signal)) return;
       status.textContent = 'Could not load your follows.';
