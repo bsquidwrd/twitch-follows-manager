@@ -8,18 +8,25 @@ import {
   addHistoryEntry,
   buildHistoryEntry,
   channelUrl,
+  confirmUnfollowed,
+  createCheckGate,
   createQueue,
   currentChannel,
   hasActivity,
   historyCounts,
+  isCurrent,
   isFinished,
   isStillFollowed,
+  markHistoryUnfollowed,
   markDone,
   markOpened,
   markSkipped,
   normalizeChannels,
   parseHistory,
   parseQueue,
+  parseQueueText,
+  parseStoredQueue,
+  planStart,
   progress,
   removeHistoryEntry,
 } from '../js/views/queue-model.js';
@@ -232,4 +239,149 @@ test('history survives a storage round trip', () => {
   const h = [entry('a', '2026-12-01T00:00:00Z')];
   storage.set(KEYS.history, h);
   assert.deepEqual(parseHistory(storage.get(KEYS.history)).entries, h);
+});
+
+// Replace-or-add choice (finding: Skip or End while the choice shows).
+
+test('planStart with no queue is a plain start for every mode', () => {
+  for (const mode of ['new', 'add', 'replace']) {
+    const plan = planStart(null, [ch(1), ch(2)], mode, { id: 'q2', now: NOW });
+    assert.equal(plan.queue.id, 'q2', mode);
+    assert.equal(plan.ended, null, mode);
+    assert.equal(plan.added, null, mode);
+    assert.equal(currentChannel(plan.queue).id, '1', mode);
+  }
+});
+
+test('planStart adds to or replaces an existing queue', () => {
+  const q = markSkipped(newQueue(2), '1');
+  const add = planStart(q, [ch(2), ch(3)], 'add', { id: 'q2', now: NOW });
+  assert.equal(add.queue.id, 'q1');
+  assert.equal(add.added, 1);
+  assert.equal(add.ended, null);
+  const replace = planStart(q, [ch(5)], 'replace', { id: 'q2', now: NOW });
+  assert.equal(replace.queue.id, 'q2');
+  assert.equal(replace.ended, q);
+});
+
+test('a queue finished by skipping its last channel leaves a pending start nothing to add to', () => {
+  // The view turns the pending choice into planStart(null, ..., mode) once the queue is gone.
+  const finished = markSkipped(markSkipped(newQueue(2), '1'), '2');
+  assert.equal(isFinished(finished), true);
+  const plan = planStart(null, [ch(9)], 'add', { id: 'q2', now: NOW });
+  assert.deepEqual(plan.queue.channels.map((c) => c.id), ['9']);
+});
+
+// Follow check settling after the queue changed.
+
+test('confirmUnfollowed marks a pending channel done and moves on', () => {
+  const q = markOpened(newQueue(), '1');
+  const { queue: next, outcome } = confirmUnfollowed(q, '1');
+  assert.equal(outcome, 'done');
+  assert.equal(next.channels[0].status, STATUS.done);
+  assert.equal(next.openedId, null);
+  assert.equal(currentChannel(next).id, '2');
+});
+
+test('confirmUnfollowed upgrades a channel skipped while the check ran', () => {
+  const skipped = markSkipped(newQueue(), '1');
+  const { queue: next, outcome } = confirmUnfollowed(skipped, '1');
+  assert.equal(outcome, 'upgraded');
+  assert.equal(next.channels[0].status, STATUS.done);
+  assert.equal(currentChannel(next).id, '2', 'the current channel does not change');
+  assert.deepEqual(progress(next), { position: 2, total: 3, done: 1, skipped: 0, pending: 2 });
+  // History written later records the unfollow.
+  const entry = buildHistoryEntry(markSkipped(markSkipped(next, '2'), '3'), { now: NOW });
+  assert.equal(entry.channels[0].outcome, OUTCOME.unfollowed);
+});
+
+test('confirmUnfollowed leaves a done channel alone and reports a missing one as absent', () => {
+  const done = markDone(newQueue(), '1');
+  assert.equal(confirmUnfollowed(done, '1').outcome, 'unchanged');
+  assert.equal(confirmUnfollowed(done, '1').queue, done);
+  assert.deepEqual(confirmUnfollowed(null, '1'), { queue: null, outcome: 'absent' });
+  const replaced = createQueue([ch(7)], { id: 'q2', now: NOW });
+  const result = confirmUnfollowed(replaced, '1');
+  assert.equal(result.outcome, 'absent');
+  assert.equal(result.queue, replaced);
+});
+
+test('isCurrent is false once the checked channel was skipped or the queue is gone', () => {
+  const q = newQueue();
+  assert.equal(isCurrent(q, '1'), true);
+  assert.equal(isCurrent(markSkipped(q, '1'), '1'), false);
+  assert.equal(isCurrent(null, '1'), false);
+});
+
+test('markHistoryUnfollowed upgrades a skipped channel in the matching entry only', () => {
+  const q = markSkipped(markSkipped(newQueue(2), '1'), '2');
+  const entries = [buildHistoryEntry(q, { now: NOW }), { ...buildHistoryEntry(q, { now: NOW }), id: 'other' }];
+  const { entries: next, changed } = markHistoryUnfollowed(entries, 'q1', '1');
+  assert.equal(changed, true);
+  assert.equal(next[0].channels[0].outcome, OUTCOME.unfollowed);
+  assert.equal(next[0].channels[1].outcome, OUTCOME.skipped);
+  assert.equal(next[1], entries[1]);
+  const again = markHistoryUnfollowed(next, 'q1', '1');
+  assert.equal(again.changed, false);
+  assert.equal(again.entries, next);
+});
+
+// Per-channel check tracking.
+
+test('a running check for one channel does not block the next channel', () => {
+  const gate = createCheckGate({ minIntervalMs: 3000 });
+  assert.equal(gate.tryStart('A', { manual: true, now: 0 }), true);
+  // A is skipped while its check runs; B's automatic check starts right away.
+  assert.equal(gate.tryStart('B', { now: 100 }), true);
+  assert.equal(gate.tryStart('A', { manual: true, now: 200 }), false, 'no overlapping checks of A');
+  gate.finish('A');
+  assert.equal(gate.isRunning('A'), false);
+  assert.equal(gate.isRunning('B'), true);
+});
+
+test('automatic checks are rate limited per channel; manual checks are not', () => {
+  const gate = createCheckGate({ minIntervalMs: 3000 });
+  assert.equal(gate.tryStart('A', { now: 0 }), true);
+  gate.finish('A');
+  assert.equal(gate.tryStart('A', { now: 1000 }), false);
+  assert.equal(gate.tryStart('B', { now: 1000 }), true, 'another channel is not held back');
+  gate.finish('B');
+  assert.equal(gate.tryStart('A', { manual: true, now: 1000 }), true);
+  gate.finish('A');
+  assert.equal(gate.tryStart('A', { now: 3000 }), true);
+});
+
+// Second tab.
+
+test('a queue another tab saved is re-parsed from the storage event text', () => {
+  const q = markOpened(markDone(newQueue(), '1'), '2');
+  const { storage, backend } = memoryAppStorage();
+  storage.set(KEYS.queue, q);
+  const parsed = parseQueueText(backend.getItem('inksweep:queue'));
+  assert.equal(parsed.error, false);
+  assert.deepEqual(parsed.queue, q);
+  assert.equal(currentChannel(parsed.queue).id, '2');
+  assert.equal(parsed.queue.openedId, '2');
+});
+
+test('parseQueueText and parseStoredQueue tell a removed key from an unreadable one', () => {
+  assert.deepEqual(parseQueueText(null), { queue: null, error: false });
+  assert.deepEqual(parseQueueText('{not json'), { queue: null, error: true });
+  assert.deepEqual(parseQueueText(JSON.stringify({ version: 1 })), { queue: null, error: true });
+  assert.deepEqual(parseStoredQueue(undefined), { queue: null, error: false });
+  assert.deepEqual(parseStoredQueue({ version: 99 }), { queue: null, error: true });
+  assert.deepEqual(parseStoredQueue(newQueue()).queue, newQueue());
+});
+
+test('parseHistory keeps one entry per id, the newest', () => {
+  const q = markSkipped(newQueue(1), '1');
+  const older = buildHistoryEntry(q, { now: new Date('2026-12-10T00:00:00Z') });
+  const newer = buildHistoryEntry(markDone(newQueue(1), '1'), { now: NOW });
+  const other = { ...older, id: 'q2' };
+  const { entries, dropped } = parseHistory([older, other, newer]);
+  assert.equal(dropped, 0);
+  assert.deepEqual(entries.map((e) => [e.id, e.finishedAt]), [
+    ['q1', NOW.toISOString()],
+    ['q2', older.finishedAt],
+  ]);
 });

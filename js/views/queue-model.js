@@ -195,6 +195,99 @@ export function markSkipped(queue, channelId) {
 }
 
 /**
+ * Marks a channel done after the API confirmed the follow is gone. Unlike markDone this also
+ * upgrades a skipped channel: the user skipped it while the check was running, but the unfollow
+ * happened, so history should say so.
+ *
+ * @param {Queue | null} queue  The queue as it is now, after the check settled.
+ * @param {string} channelId
+ * @returns {{ queue: Queue | null, outcome: 'done' | 'upgraded' | 'unchanged' | 'absent' }}
+ *   `done`: it was pending (the normal path, the queue moves on). `upgraded`: it was skipped and is
+ *   now done. `unchanged`: it was already done. `absent`: no queue, or the queue was replaced and no
+ *   longer holds the channel.
+ */
+export function confirmUnfollowed(queue, channelId) {
+  const index = queue ? queue.channels.findIndex((ch) => ch.id === channelId) : -1;
+  if (index === -1) {
+    return { queue, outcome: 'absent' };
+  }
+  const status = queue.channels[index].status;
+  if (status === STATUS.pending) {
+    return { queue: markDone(queue, channelId), outcome: 'done' };
+  }
+  if (status === STATUS.done) {
+    return { queue, outcome: 'unchanged' };
+  }
+  const channels = queue.channels.slice();
+  channels[index] = { ...channels[index], status: STATUS.done };
+  return { queue: { ...queue, channels }, outcome: 'upgraded' };
+}
+
+/**
+ * @param {Queue | null} queue
+ * @param {string} channelId
+ * @returns {boolean}  true when this channel is the one on screen.
+ */
+export function isCurrent(queue, channelId) {
+  return Boolean(queue) && currentChannel(queue)?.id === channelId;
+}
+
+/**
+ * Works out what starting a queue does. 'add' and 'replace' only differ while a queue exists; with
+ * no queue (for example it finished while the replace-or-add choice was showing) both are a plain
+ * start.
+ *
+ * @param {Queue | null} queue
+ * @param {any[]} channels
+ * @param {'new' | 'add' | 'replace'} mode
+ * @param {{ id: string, now: Date }} options
+ * @returns {{ queue: Queue, ended: Queue | null, added: number | null }}  `ended` is the queue
+ *   being replaced, to move to history. `added` is set when channels were added to `queue`.
+ */
+export function planStart(queue, channels, mode, { id, now }) {
+  if (queue && mode === 'add') {
+    const { queue: next, added } = addChannels(queue, channels);
+    return { queue: next, ended: null, added };
+  }
+  return { queue: createQueue(channels, { id, now }), ended: queue ?? null, added: null };
+}
+
+/**
+ * Tracks follow checks per channel, so a check still running for one channel never blocks the
+ * next channel's check, and two checks of the same channel never overlap. Automatic checks of the
+ * same channel closer together than `minIntervalMs` are dropped; manual checks ignore that.
+ *
+ * @param {{ minIntervalMs: number }} options
+ */
+export function createCheckGate({ minIntervalMs }) {
+  const running = new Set();
+  const lastAuto = new Map();
+  return {
+    /** @returns {boolean}  true when the caller may start a check; call finish() when it settles. */
+    tryStart(channelId, { manual = false, now }) {
+      if (running.has(channelId)) {
+        return false;
+      }
+      if (!manual) {
+        const last = lastAuto.get(channelId);
+        if (last !== undefined && now - last < minIntervalMs) {
+          return false;
+        }
+        lastAuto.set(channelId, now);
+      }
+      running.add(channelId);
+      return true;
+    },
+    finish(channelId) {
+      running.delete(channelId);
+    },
+    isRunning(channelId) {
+      return running.has(channelId);
+    },
+  };
+}
+
+/**
  * Records that the user opened this channel on Twitch, so returning to the page triggers a check.
  *
  * @param {Queue} queue
@@ -247,6 +340,40 @@ export function parseQueue(raw) {
       ? raw.openedId
       : null;
   return { version: QUEUE_VERSION, id: raw.id, createdAt: raw.createdAt, openedId, channels };
+}
+
+/**
+ * Reads a queue value from storage (already JSON-parsed), for example one another tab wrote.
+ *
+ * @param {any} raw  The stored value; null or undefined when the key is missing.
+ * @returns {{ queue: Queue | null, error: boolean }}  `error` when a value is present but unusable.
+ */
+export function parseStoredQueue(raw) {
+  if (raw === null || raw === undefined) {
+    return { queue: null, error: false };
+  }
+  try {
+    return { queue: parseQueue(raw), error: false };
+  } catch {
+    return { queue: null, error: true };
+  }
+}
+
+/**
+ * Like parseStoredQueue, from the raw JSON text a `storage` event carries.
+ *
+ * @param {string | null} text
+ * @returns {{ queue: Queue | null, error: boolean }}
+ */
+export function parseQueueText(text) {
+  if (text === null) {
+    return { queue: null, error: false };
+  }
+  try {
+    return parseStoredQueue(JSON.parse(text));
+  } catch {
+    return { queue: null, error: true };
+  }
 }
 
 /**
@@ -331,7 +458,16 @@ export function parseHistory(raw) {
       dropped += 1;
     }
   }
-  return { entries: sortHistory(entries), dropped };
+  // Two tabs finishing the same queue can each save it; keep the newest copy of each id.
+  const seen = new Set();
+  const unique = sortHistory(entries).filter((entry) => {
+    if (seen.has(entry.id)) {
+      return false;
+    }
+    seen.add(entry.id);
+    return true;
+  });
+  return { entries: unique, dropped };
 }
 
 /**
@@ -358,6 +494,33 @@ export function addHistoryEntry(entries, entry) {
  */
 export function removeHistoryEntry(entries, entryId) {
   return entries.filter((e) => e.id !== entryId);
+}
+
+/**
+ * Marks a skipped channel in a saved queue as unfollowed, for a follow check that confirmed the
+ * unfollow after the queue was already finished or replaced.
+ *
+ * @param {HistoryEntry[]} entries
+ * @param {string} entryId  The queue id the check started under.
+ * @param {string} channelId
+ * @returns {{ entries: HistoryEntry[], changed: boolean }}
+ */
+export function markHistoryUnfollowed(entries, entryId, channelId) {
+  let changed = false;
+  const next = entries.map((entry) => {
+    if (entry.id !== entryId) {
+      return entry;
+    }
+    const channels = entry.channels.map((ch) => {
+      if (ch.id !== channelId || ch.outcome !== OUTCOME.skipped) {
+        return ch;
+      }
+      changed = true;
+      return { ...ch, outcome: OUTCOME.unfollowed };
+    });
+    return changed ? { ...entry, channels } : entry;
+  });
+  return { entries: changed ? next : entries, changed };
 }
 
 /**
