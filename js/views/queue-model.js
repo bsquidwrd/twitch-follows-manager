@@ -5,12 +5,13 @@
  * Stored shapes (KEYS.queue and KEYS.history):
  *
  *   Queue: {
- *     version: 1, id, createdAt (ISO string), openedId (channel id opened on Twitch, or null),
+ *     version: 1, id, userId (Twitch account the queue belongs to), createdAt (ISO string),
+ *     openedId (channel id opened on Twitch, or null),
  *     channels: [{ id, login, displayName, profileImageUrl, status: 'pending' | 'done' | 'skipped' }]
  *   }
  *
  *   History: [{
- *     version: 1, id, createdAt, finishedAt,
+ *     version: 1, id, userId, createdAt, finishedAt,
  *     channels: [{ id, login, displayName, profileImageUrl, outcome: 'unfollowed' | 'skipped' }]
  *   }]  newest first
  *
@@ -40,12 +41,27 @@ const LOGIN_PATTERN = /^[A-Za-z0-9_]{1,25}$/;
 /**
  * @typedef {{ id: string, login: string, displayName: string, profileImageUrl: string }} Channel
  * @typedef {Channel & { status: 'pending' | 'done' | 'skipped' }} QueueChannel
- * @typedef {{ version: number, id: string, createdAt: string, openedId: string | null,
+ * @typedef {{ version: number, id: string, userId: string | null, createdAt: string, openedId: string | null,
  *   channels: QueueChannel[] }} Queue
  * @typedef {Channel & { outcome: 'unfollowed' | 'skipped' }} HistoryChannel
- * @typedef {{ version: number, id: string, createdAt: string, finishedAt: string,
+ * @typedef {{ version: number, id: string, userId: string | null, createdAt: string, finishedAt: string,
  *   channels: HistoryChannel[] }} HistoryEntry
  */
+
+function readUserId(raw) {
+  return typeof raw.userId === 'string' && raw.userId !== '' ? raw.userId : null;
+}
+
+/**
+ * True when a stored queue or history entry belongs to the signed-in Twitch account. Anything
+ * without a matching user id (another account on this browser) is left alone and not shown.
+ *
+ * @param {{ userId?: string | null } | null | undefined} item
+ * @param {string} userId
+ */
+export function belongsTo(item, userId) {
+  return Boolean(item) && item.userId === userId;
+}
 
 function isObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -106,13 +122,14 @@ export function channelUrl(login) {
 
 /**
  * @param {any[]} channels
- * @param {{ id: string, now: Date }} options
+ * @param {{ id: string, now: Date, userId?: string | null }} options
  * @returns {Queue}
  */
-export function createQueue(channels, { id, now }) {
+export function createQueue(channels, { id, now, userId = null }) {
   return {
     version: QUEUE_VERSION,
     id,
+    userId,
     createdAt: now.toISOString(),
     openedId: null,
     channels: normalizeChannels(channels).map((ch) => ({ ...ch, status: STATUS.pending })),
@@ -240,16 +257,16 @@ export function isCurrent(queue, channelId) {
  * @param {Queue | null} queue
  * @param {any[]} channels
  * @param {'new' | 'add' | 'replace'} mode
- * @param {{ id: string, now: Date }} options
+ * @param {{ id: string, now: Date, userId?: string | null }} options
  * @returns {{ queue: Queue, ended: Queue | null, added: number | null }}  `ended` is the queue
  *   being replaced, to move to history. `added` is set when channels were added to `queue`.
  */
-export function planStart(queue, channels, mode, { id, now }) {
+export function planStart(queue, channels, mode, { id, now, userId = null }) {
   if (queue && mode === 'add') {
     const { queue: next, added } = addChannels(queue, channels);
     return { queue: next, ended: null, added };
   }
-  return { queue: createQueue(channels, { id, now }), ended: queue ?? null, added: null };
+  return { queue: createQueue(channels, { id, now, userId }), ended: queue ?? null, added: null };
 }
 
 /**
@@ -339,7 +356,7 @@ export function parseQueue(raw) {
     typeof raw.openedId === 'string' && channels.some((ch) => ch.id === raw.openedId && ch.status === STATUS.pending)
       ? raw.openedId
       : null;
-  return { version: QUEUE_VERSION, id: raw.id, createdAt: raw.createdAt, openedId, channels };
+  return { version: QUEUE_VERSION, id: raw.id, userId: readUserId(raw), createdAt: raw.createdAt, openedId, channels };
 }
 
 /**
@@ -388,6 +405,7 @@ export function buildHistoryEntry(queue, { now }) {
   return {
     version: QUEUE_VERSION,
     id: queue.id,
+    userId: queue.userId ?? null,
     createdAt: queue.createdAt,
     finishedAt: now.toISOString(),
     channels: queue.channels.map(({ id, login, displayName, profileImageUrl, status }) => ({
@@ -432,7 +450,14 @@ function parseHistoryEntry(raw) {
     }
     channels.push({ ...channel, outcome: item.outcome });
   }
-  return { version: QUEUE_VERSION, id: raw.id, createdAt: raw.createdAt, finishedAt: raw.finishedAt, channels };
+  return {
+    version: QUEUE_VERSION,
+    id: raw.id,
+    userId: readUserId(raw),
+    createdAt: raw.createdAt,
+    finishedAt: raw.finishedAt,
+    channels,
+  };
 }
 
 /**

@@ -1,5 +1,5 @@
 /**
- * Unfollow queue and history view. Owned by Phase 2B (with css/queue.css and
+ * Unfollow queue and history view (with css/queue.css and
  * js/views/queue-model.js, which holds the pure state logic).
  *
  * Flow: EVENTS.queueStart creates (or extends) a queue saved under KEYS.queue. For the current
@@ -19,6 +19,7 @@ import {
   STATUS,
   OUTCOME,
   addHistoryEntry,
+  belongsTo,
   buildHistoryEntry,
   channelUrl,
   confirmUnfollowed,
@@ -149,7 +150,16 @@ export function initQueueView(root, ctx) {
     }
   }
 
+  /**
+   * False once the session is gone (Clear all here or in another tab), so a check that resolves
+   * late can never write app data back after Clear all emptied storage.
+   */
+  function canSave() {
+    return !signal.aborted && ctx.storage.keys().includes(KEYS.auth);
+  }
+
   function saveQueue() {
+    if (!canSave()) return;
     if (queue) {
       warnSaveFailed(ctx.storage.set(KEYS.queue, queue));
     } else {
@@ -158,6 +168,7 @@ export function initQueueView(root, ctx) {
   }
 
   function saveHistory() {
+    if (!canSave()) return;
     warnSaveFailed(ctx.storage.set(KEYS.history, history));
   }
 
@@ -195,7 +206,8 @@ export function initQueueView(root, ctx) {
       ctx.notify('Your saved unfollow queue could not be read and was discarded.', { error: true });
       return;
     }
-    queue = parsed.queue;
+    // A queue saved by another Twitch account on this browser is left in storage but not used.
+    queue = belongsTo(parsed.queue, ctx.user.id) ? parsed.queue : null;
     if (queue && isFinished(queue)) {
       // Finished but not yet moved to history (for example the tab closed mid-save).
       finishQueue({ quiet: true });
@@ -218,6 +230,7 @@ export function initQueueView(root, ctx) {
 
   /** Takes over a queue another tab saved (or null when that tab finished or ended it). */
   function adoptQueue(next) {
+    if (next && !belongsTo(next, ctx.user.id)) return;
     if (sameQueue(queue, next)) return;
     if (next && isFinished(next)) {
       queue = next;
@@ -331,7 +344,7 @@ export function initQueueView(root, ctx) {
   }
 
   function startQueue(channels, mode, { prefix = '' } = {}) {
-    const plan = planStart(queue, channels, mode, { id: newId(), now: new Date() });
+    const plan = planStart(queue, channels, mode, { id: newId(), now: new Date(), userId: ctx.user.id });
     if (plan.added !== null) {
       announce(
         plan.added === 0 ? 'Those channels are already in the queue.' : `Added ${plural(plan.added, 'channel', 'channels')} to the queue.`,
@@ -686,11 +699,13 @@ export function initQueueView(root, ctx) {
 
   function buildHistory() {
     const heading = el('h2', { id: 'queue-history-heading', className: 'queue-heading', tabindex: '-1', text: 'History' });
-    if (history.length === 0) {
+    // History is shared storage for this browser; show only the signed-in account's entries.
+    const entries = history.filter((entry) => belongsTo(entry, ctx.user.id));
+    if (entries.length === 0) {
       return [heading, el('p', { className: 'placeholder', text: 'Finished queues show up here, so you can find and re-follow a channel later.' })];
     }
     const list = el('ul', { className: 'history-list' });
-    for (const entry of history) {
+    for (const entry of entries) {
       const { unfollowed, skipped } = historyCounts(entry);
       const details = el(
         'details',

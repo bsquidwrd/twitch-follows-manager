@@ -10,6 +10,7 @@ import {
   channelUrl,
   confirmUnfollowed,
   createCheckGate,
+  belongsTo,
   createQueue,
   currentChannel,
   hasActivity,
@@ -183,6 +184,7 @@ test('buildHistoryEntry records outcomes, with unreached channels as skipped', (
   assert.deepEqual(entry, {
     version: 1,
     id: 'q1',
+    userId: null,
     createdAt: NOW.toISOString(),
     finishedAt: later.toISOString(),
     channels: [
@@ -384,4 +386,19 @@ test('parseHistory keeps one entry per id, the newest', () => {
     ['q1', NOW.toISOString()],
     ['q2', older.finishedAt],
   ]);
+});
+
+test('queues and history entries remember which account they belong to', () => {
+  const q = createQueue([ch(1)], { id: 'q1', now: NOW, userId: 'u1' });
+  assert.equal(q.userId, 'u1');
+  const stored = parseQueue(JSON.parse(JSON.stringify(q)));
+  assert.equal(stored.userId, 'u1');
+  assert.equal(belongsTo(stored, 'u1'), true);
+  assert.equal(belongsTo(stored, 'u2'), false);
+  const entry = buildHistoryEntry(markDone(stored, '1'), { now: NOW });
+  assert.equal(entry.userId, 'u1');
+  assert.equal(belongsTo(entry, 'u2'), false);
+  // Anything stored without an account is never treated as the signed-in user's.
+  assert.equal(belongsTo(createQueue([ch(1)], { id: 'q2', now: NOW }), 'u1'), false);
+  assert.equal(belongsTo(null, 'u1'), false);
 });
