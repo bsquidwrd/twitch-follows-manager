@@ -1,0 +1,10 @@
+{
+  "name": "ink-sweep",
+  "private": true,
+  "type": "module",
+  "description": "Browser-only tool for reviewing and unfollowing Twitch channels. No dependencies and no build step.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "test": "node --test"
+  }
+}
