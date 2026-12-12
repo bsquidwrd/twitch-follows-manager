@@ -257,6 +257,7 @@ async function onSignIn() {
 async function onSignOut() {
   const body = [
     'This deletes your selection, any unfinished queue, and your history from this browser, and removes Ink Sweep\'s access to your Twitch account.',
+    'To keep your history, cancel and export it from the History tab first.',
   ];
   if (isAuto(parseStoredQueue(storage.get(KEYS.queue)).queue)) {
     body.push(

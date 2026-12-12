@@ -24,7 +24,7 @@ The app has three areas: the shell (sign-in, storage, API client, shared plumbin
 | `js/tabs.js` | Shell | Follows, Queue, and History tabs |
 | `js/time.js` | Shell | Abortable `sleep()` |
 | `js/views/follows.js`, `js/views/follows-*.js`, `css/follows.css` | Follow list | Follow list and grid, filters, search, sort, checkboxes, VOD loading |
-| `js/views/queue.js`, `js/views/queue-*.js`, `css/queue.css` | Unfollow queue | Selection review, unfollow queue, follow re-check, automatic unfollowing (`queue-auto.js`), history |
+| `js/views/queue.js`, `js/views/queue-*.js`, `css/queue.css` | Unfollow queue | Selection review, unfollow queue, follow re-check, automatic unfollowing (`queue-auto.js`), history, history export and import |
 | `test/follows*.test.js` | Follow list | Tests for the follow list's pure logic |
 | `test/queue*.test.js` | Unfollow queue | Tests for the queue's pure logic |
 
@@ -136,5 +136,7 @@ All keys are prefixed with `inksweep:` and listed in `KEYS` in `js/storage.js`. 
 | `KEYS.followsView` | Follow list | `list` or `grid` |
 | `KEYS.queue` | Unfollow queue | In-progress unfollow queue, tagged with the Twitch user id it belongs to |
 | `KEYS.history` | Unfollow queue | Finished queues, each tagged with its Twitch user id. Only the signed-in account's queue and history are shown |
+
+History export and import use a JSON file with the signed-in account's entries (`buildHistoryFile()` and `parseHistoryFile()` in `js/views/queue-model.js`). Import only adds: an entry already in history keeps its stored copy, and entries from another Twitch account are refused. Treat a file as untrusted input and validate it through `parseHistoryFile()`.
 
 The follow list is never cached; it reloads on every visit. Once it has loaded, saved selections the user no longer follows are dropped.

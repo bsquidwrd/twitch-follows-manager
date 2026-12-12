@@ -8,6 +8,7 @@ import {
   addChannels,
   addHistoryEntry,
   buildHistoryEntry,
+  buildHistoryFile,
   channelUrl,
   confirmUnfollowed,
   createCheckGate,
@@ -16,6 +17,7 @@ import {
   currentChannel,
   hasActivity,
   historyCounts,
+  historyFileName,
   isCurrent,
   isFinished,
   isStillFollowed,
@@ -23,8 +25,10 @@ import {
   markDone,
   markOpened,
   markSkipped,
+  mergeHistory,
   normalizeChannels,
   parseHistory,
+  parseHistoryFile,
   parseQueue,
   parseQueueText,
   parseStoredQueue,
@@ -471,4 +475,47 @@ test('setHistoryBlocked updates every entry of this account and no other', () =>
   assert.deepEqual(on.entries.map((e) => e.channels[0].blocked), [true, true, undefined]);
   assert.equal(setHistoryBlocked(on.entries, '42', new Map([['1', true]])).changed, false);
   assert.deepEqual(setHistoryBlocked(on.entries, '42', new Map([['1', false]])).entries, entries);
+});
+
+function savedEntry(id, { userId = 'me', channels = [ch(1)] } = {}) {
+  const queue = createQueue(channels, { id, now: NOW, userId });
+  return buildHistoryEntry(setBlock(markDone(queue, '1'), '1', BLOCK.kept), { now: NOW });
+}
+
+test('an exported history file imports back unchanged, with only this account in it', () => {
+  const mine = savedEntry('a');
+  const text = buildHistoryFile([mine, savedEntry('b', { userId: 'other' })], { userId: 'me', now: NOW });
+  assert.equal(JSON.parse(text).entries.length, 1);
+  assert.deepEqual(parseHistoryFile(text, 'me'), { entries: [mine], dropped: 0, foreign: 0 });
+  assert.deepEqual(parseHistoryFile(text, 'other'), { entries: [], dropped: 0, foreign: 1 });
+});
+
+test('historyFileName uses the login and the local date', () => {
+  assert.equal(historyFileName('chan_1', new Date(2026, 0, 5, 23, 59)), 'ink-sweep-history-chan_1-2026-01-05.json');
+});
+
+test('parseHistoryFile rejects files that are not a readable export', () => {
+  for (const text of ['', 'not json', 'null', '[]', '{}', '{"app":"ink-sweep","type":"history","version":1}']) {
+    assert.throws(() => parseHistoryFile(text, 'me'), /isn't an Ink Sweep history export/);
+  }
+  const newer = { ...JSON.parse(buildHistoryFile([], { userId: 'me', now: NOW })), version: 2 };
+  assert.throws(() => parseHistoryFile(JSON.stringify(newer), 'me'), /different version/);
+});
+
+test('parseHistoryFile drops entries with unusable channels', () => {
+  const good = savedEntry('a');
+  const badId = { ...good, id: 'b', channels: [{ ...good.channels[0], id: 'not-a-number' }] };
+  const badLogin = { ...good, id: 'c', channels: [{ ...good.channels[0], login: '../x' }] };
+  const text = buildHistoryFile([good, badId, badLogin], { userId: 'me', now: NOW });
+  assert.deepEqual(parseHistoryFile(text, 'me'), { entries: [good], dropped: 2, foreign: 0 });
+});
+
+test('mergeHistory adds missing entries newest first and keeps the current copy of known ones', () => {
+  const current = { ...savedEntry('a'), finishedAt: '2026-12-10T00:00:00.000Z' };
+  const stale = { ...current, channels: [] };
+  const older = { ...savedEntry('b'), finishedAt: '2026-12-01T00:00:00.000Z' };
+  const newer = { ...savedEntry('c'), finishedAt: '2026-12-11T00:00:00.000Z' };
+  const { entries, added } = mergeHistory([current], [stale, older, newer]);
+  assert.equal(added, 2);
+  assert.deepEqual(entries, [newer, current, older]);
 });
