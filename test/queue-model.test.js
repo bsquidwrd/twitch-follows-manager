@@ -30,6 +30,7 @@ import {
   planStart,
   progress,
   removeHistoryEntry,
+  searchHistory,
 } from '../js/views/queue-model.js';
 import { KEYS } from '../js/storage.js';
 import { memoryAppStorage } from './helpers.js';
@@ -401,4 +402,40 @@ test('queues and history entries remember which account they belong to', () => {
   // Anything stored without an account is never treated as the signed-in user's.
   assert.equal(belongsTo(createQueue([ch(1)], { id: 'q2', now: NOW }), 'u1'), false);
   assert.equal(belongsTo(null, 'u1'), false);
+});
+
+function historyEntry(id, finishedAt, channels) {
+  return { version: 1, id, userId: 'u1', createdAt: finishedAt, finishedAt, channels };
+}
+
+test('searchHistory matches display name or login, ignoring case and outer spaces', () => {
+  const entries = [
+    historyEntry('q1', '2026-12-01T00:00:00Z', [
+      { ...ch(1), displayName: '\u30b2\u30fc\u30e0', login: 'game_one', outcome: OUTCOME.unfollowed },
+      { ...ch(2), displayName: 'Other', login: 'other', outcome: OUTCOME.skipped },
+    ]),
+  ];
+  const ids = (query) => searchHistory(entries, query).map((c) => c.id);
+  assert.deepEqual(ids('  GAME_ '), ['1']);
+  assert.deepEqual(ids('\u30b2\u30fc'), ['1']);
+  assert.deepEqual(ids('oth'), ['2']);
+  assert.deepEqual(ids('nobody'), []);
+  assert.deepEqual(ids('   '), []);
+});
+
+test('searchHistory returns each channel once, as its latest record, newest first', () => {
+  const older = historyEntry('q1', '2026-11-01T00:00:00Z', [
+    { ...ch(1), login: 'old_name', displayName: 'Old_Name', outcome: OUTCOME.unfollowed },
+    { ...ch(2), login: 'name_two', displayName: 'Name_Two', outcome: OUTCOME.unfollowed },
+  ]);
+  const newer = historyEntry('q2', '2026-12-01T00:00:00Z', [
+    { ...ch(1), login: 'renamed', displayName: 'Renamed', outcome: OUTCOME.skipped },
+  ]);
+  const results = searchHistory([older, newer], 'name');
+  assert.deepEqual(results.map((c) => [c.id, c.login, c.outcome, c.finishedAt]), [
+    ['1', 'renamed', OUTCOME.skipped, newer.finishedAt],
+    ['2', 'name_two', OUTCOME.unfollowed, older.finishedAt],
+  ]);
+  // Found by the name it had in the older queue.
+  assert.deepEqual(searchHistory([older, newer], 'old_name').map((c) => c.login), ['renamed']);
 });
