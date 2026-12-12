@@ -153,3 +153,11 @@ test('a 401 after another request already refreshed retries with the stored toke
   assert.equal(auth.refreshes, 1);
   assert.equal(fetch.calls.at(-1).init.headers.Authorization, 'Bearer t2');
 });
+
+test('put and del send their method and resolve to null on 204', async () => {
+  const { api, fetch } = client(() => ({ status: 204 }));
+  assert.equal(await api.put('/users/blocks', { target_user_id: '7' }), null);
+  assert.equal(await api.del('/users/blocks', { target_user_id: '7' }), null);
+  assert.deepEqual(fetch.calls.map((c) => c.init.method), ['PUT', 'DELETE']);
+  assert.equal(fetch.calls[0].url, 'https://api.twitch.tv/helix/users/blocks?target_user_id=7');
+});

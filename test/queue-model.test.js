@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  BLOCK,
   OUTCOME,
   STATUS,
   addChannels,
@@ -30,7 +31,12 @@ import {
   progress,
   queueTabLabel,
   removeHistoryEntry,
+  isAuto,
+  needsUnblock,
   searchHistory,
+  setBlock,
+  setHistoryBlocked,
+  toManual,
 } from '../js/views/queue-model.js';
 import { KEYS } from '../js/storage.js';
 import { memoryAppStorage } from './helpers.js';
@@ -194,7 +200,7 @@ test('buildHistoryEntry records outcomes, with unreached channels as skipped', (
       { ...ch(3), outcome: OUTCOME.skipped },
     ],
   });
-  assert.deepEqual(historyCounts(entry), { unfollowed: 1, skipped: 2 });
+  assert.deepEqual(historyCounts(entry), { unfollowed: 1, skipped: 2, blocked: 0 });
 });
 
 test('hasActivity is false until a channel is handled', () => {
@@ -414,4 +420,55 @@ test('searchHistory returns each channel once, as its latest record, newest firs
   ]);
   // Found by the name it had in the older queue.
   assert.deepEqual(searchHistory([older, newer], 'old_name').map((c) => c.login), ['renamed']);
+});
+
+function autoQueue(keep = []) {
+  return createQueue([ch(1), ch(2), ch(3)], { id: 'q1', now: NOW, userId: '42', auto: true, keepBlocked: new Set(keep) });
+}
+
+test('an automatic queue survives a round trip with its block state', () => {
+  const q = setBlock(autoQueue(['2']), '1', BLOCK.started);
+  assert.equal(isAuto(q), true);
+  assert.deepEqual(parseQueue(JSON.parse(JSON.stringify(q))), q);
+  assert.equal(q.channels[1].keepBlocked, true);
+  assert.equal(setBlock(q, 'nope', BLOCK.started), null);
+  assert.equal('block' in setBlock(q, '1', null).channels[0], false);
+});
+
+test('needsUnblock is true only for blocks the app made and should undo', () => {
+  const channel = (block, keepBlocked) => ({ ...ch(1), status: 'pending', block, keepBlocked });
+  assert.equal(needsUnblock(channel(BLOCK.started)), true);
+  assert.equal(needsUnblock(channel(BLOCK.removed)), true);
+  assert.equal(needsUnblock(channel(BLOCK.existing)), false);
+  assert.equal(needsUnblock(channel(BLOCK.started, true)), false);
+  assert.equal(needsUnblock(channel(undefined)), false);
+  assert.equal(needsUnblock(null), false);
+});
+
+test('toManual drops the automatic mode and the keep-blocked choices', () => {
+  const q = toManual(autoQueue(['2']));
+  assert.equal(isAuto(q), false);
+  assert.equal(q.channels.some((c) => 'keepBlocked' in c), false);
+});
+
+test('a queue ended mid-channel records what was left blocked', () => {
+  const started = setBlock(autoQueue(), '1', BLOCK.started);
+  assert.equal(hasActivity(autoQueue()), false);
+  assert.equal(hasActivity(started), true);
+  const a = buildHistoryEntry(started, { now: NOW });
+  assert.deepEqual([a.channels[0].outcome, a.channels[0].blocked], ['skipped', true]);
+  const b = buildHistoryEntry(setBlock(started, '1', BLOCK.removed), { now: NOW });
+  assert.deepEqual([b.channels[0].outcome, b.channels[0].blocked], ['unfollowed', true]);
+  assert.deepEqual(historyCounts(b), { unfollowed: 1, skipped: 2, blocked: 1 });
+  assert.deepEqual(parseHistory(JSON.parse(JSON.stringify([b]))).entries, [b]);
+});
+
+test('setHistoryBlocked updates every entry of this account and no other', () => {
+  const entry = (id, userId) => ({ ...buildHistoryEntry(markDone(autoQueue(), '1'), { now: NOW }), id, userId });
+  const entries = [entry('a', '42'), entry('b', '42'), entry('c', '99')];
+  const on = setHistoryBlocked(entries, '42', new Map([['1', true]]));
+  assert.equal(on.changed, true);
+  assert.deepEqual(on.entries.map((e) => e.channels[0].blocked), [true, true, undefined]);
+  assert.equal(setHistoryBlocked(on.entries, '42', new Map([['1', true]])).changed, false);
+  assert.deepEqual(setHistoryBlocked(on.entries, '42', new Map([['1', false]])).entries, entries);
 });

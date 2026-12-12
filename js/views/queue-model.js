@@ -7,12 +7,15 @@
  *   Queue: {
  *     version: 1, id, userId (Twitch account the queue belongs to), createdAt (ISO string),
  *     openedId (channel id opened on Twitch, or null),
- *     channels: [{ id, login, displayName, profileImageUrl, status: 'pending' | 'done' | 'skipped' }]
+ *     mode: 'auto' (only on automatic queues),
+ *     channels: [{ id, login, displayName, profileImageUrl, status: 'pending' | 'done' | 'skipped',
+ *       keepBlocked: true (only when the user asked for it), block (see BLOCK; only while blocked) }]
  *   }
  *
  *   History: [{
  *     version: 1, id, userId, createdAt, finishedAt,
- *     channels: [{ id, login, displayName, profileImageUrl, outcome: 'unfollowed' | 'skipped' }]
+ *     channels: [{ id, login, displayName, profileImageUrl, outcome: 'unfollowed' | 'skipped',
+ *       blocked: true (only when last known to be blocked) }]
  *   }]  newest first
  *
  * The current channel is always the first pending one, so skipping or finishing a channel
@@ -32,6 +35,22 @@ export const OUTCOME = Object.freeze({
   skipped: 'skipped',
 });
 
+/**
+ * Why a queued channel is blocked, as far as the app knows. A channel without one is not blocked.
+ * `started` is saved before the block is sent, so an interrupted run can always undo it.
+ */
+export const BLOCK = Object.freeze({
+  /** The app blocked it, or was about to, and has not seen the follow go away yet. */
+  started: 'started',
+  /** The app blocked it and the follow is gone; the unblock has not gone through yet. */
+  removed: 'removed',
+  /** The user had already blocked it, so the app never unblocks it. */
+  existing: 'existing',
+  /** The app blocked it and the user asked to keep it that way. */
+  kept: 'kept',
+});
+
+const BLOCKS = new Set(Object.values(BLOCK));
 const STATUSES = new Set(Object.values(STATUS));
 const OUTCOMES = new Set(Object.values(OUTCOME));
 
@@ -40,10 +59,11 @@ const LOGIN_PATTERN = /^[A-Za-z0-9_]{1,25}$/;
 
 /**
  * @typedef {{ id: string, login: string, displayName: string, profileImageUrl: string }} Channel
- * @typedef {Channel & { status: 'pending' | 'done' | 'skipped' }} QueueChannel
+ * @typedef {Channel & { status: 'pending' | 'done' | 'skipped', keepBlocked?: boolean,
+ *   block?: 'started' | 'removed' | 'existing' | 'kept' }} QueueChannel
  * @typedef {{ version: number, id: string, userId: string | null, createdAt: string, openedId: string | null,
- *   channels: QueueChannel[] }} Queue
- * @typedef {Channel & { outcome: 'unfollowed' | 'skipped' }} HistoryChannel
+ *   mode?: 'auto', channels: QueueChannel[] }} Queue
+ * @typedef {Channel & { outcome: 'unfollowed' | 'skipped', blocked?: boolean }} HistoryChannel
  * @typedef {{ version: number, id: string, userId: string | null, createdAt: string, finishedAt: string,
  *   channels: HistoryChannel[] }} HistoryEntry
  */
@@ -120,19 +140,25 @@ export function channelUrl(login) {
   return `https://www.twitch.tv/${encodeURIComponent(login)}`;
 }
 
+function toPending(channel, keepBlocked) {
+  return { ...channel, status: STATUS.pending, ...(keepBlocked.has(channel.id) ? { keepBlocked: true } : {}) };
+}
+
 /**
  * @param {any[]} channels
- * @param {{ id: string, now: Date, userId?: string | null }} options
+ * @param {{ id: string, now: Date, userId?: string | null, auto?: boolean, keepBlocked?: Set<string> }} options
+ *   `keepBlocked`: ids an automatic queue should leave blocked.
  * @returns {Queue}
  */
-export function createQueue(channels, { id, now, userId = null }) {
+export function createQueue(channels, { id, now, userId = null, auto = false, keepBlocked = new Set() }) {
   return {
     version: QUEUE_VERSION,
     id,
     userId,
     createdAt: now.toISOString(),
     openedId: null,
-    channels: normalizeChannels(channels).map((ch) => ({ ...ch, status: STATUS.pending })),
+    ...(auto ? { mode: 'auto' } : {}),
+    channels: normalizeChannels(channels).map((ch) => toPending(ch, keepBlocked)),
   };
 }
 
@@ -141,13 +167,14 @@ export function createQueue(channels, { id, now, userId = null }) {
  *
  * @param {Queue} queue
  * @param {any[]} channels
+ * @param {Set<string>} [keepBlocked]  Ids an automatic queue should leave blocked.
  * @returns {{ queue: Queue, added: number }}
  */
-export function addChannels(queue, channels) {
+export function addChannels(queue, channels, keepBlocked = new Set()) {
   const have = new Set(queue.channels.map((ch) => ch.id));
   const fresh = normalizeChannels(channels).filter((ch) => !have.has(ch.id));
   return {
-    queue: { ...queue, channels: [...queue.channels, ...fresh.map((ch) => ({ ...ch, status: STATUS.pending }))] },
+    queue: { ...queue, channels: [...queue.channels, ...fresh.map((ch) => toPending(ch, keepBlocked))] },
     added: fresh.length,
   };
 }
@@ -209,6 +236,45 @@ export function markDone(queue, channelId) {
 /** @param {Queue} queue @param {string} channelId */
 export function markSkipped(queue, channelId) {
   return settle(queue, channelId, STATUS.skipped);
+}
+
+/** @param {Queue | null} queue */
+export function isAuto(queue) {
+  return queue?.mode === 'auto';
+}
+
+/** Turns an automatic queue into a manual one. "Keep blocked" choices no longer apply. @param {Queue} queue */
+export function toManual(queue) {
+  const { mode, ...rest } = queue;
+  return { ...rest, channels: rest.channels.map(({ keepBlocked, ...ch }) => ch) };
+}
+
+/**
+ * Records why a channel is blocked, or with null that it is not.
+ *
+ * @param {Queue | null} queue
+ * @param {string} channelId
+ * @param {string | null} block  One of BLOCK.
+ * @returns {Queue | null}  null when the channel is not in this queue.
+ */
+export function setBlock(queue, channelId, block) {
+  const index = queue ? queue.channels.findIndex((ch) => ch.id === channelId) : -1;
+  if (index === -1) {
+    return null;
+  }
+  const { block: _old, ...channel } = queue.channels[index];
+  const channels = queue.channels.slice();
+  channels[index] = block ? { ...channel, block } : channel;
+  return { ...queue, channels };
+}
+
+/**
+ * True when the app blocked this channel, or may have, and still has to unblock it.
+ *
+ * @param {QueueChannel | null | undefined} channel
+ */
+export function needsUnblock(channel) {
+  return Boolean(channel) && !channel.keepBlocked && (channel.block === BLOCK.started || channel.block === BLOCK.removed);
 }
 
 /**
@@ -345,13 +411,26 @@ export function parseQueue(raw) {
       throw new Error('Stored queue has an unreadable channel.');
     }
     seen.add(channel.id);
-    return { ...channel, status: item.status };
+    return {
+      ...channel,
+      status: item.status,
+      ...(item.keepBlocked === true ? { keepBlocked: true } : {}),
+      ...(BLOCKS.has(item.block) ? { block: item.block } : {}),
+    };
   });
   const openedId =
     typeof raw.openedId === 'string' && channels.some((ch) => ch.id === raw.openedId && ch.status === STATUS.pending)
       ? raw.openedId
       : null;
-  return { version: QUEUE_VERSION, id: raw.id, userId: readUserId(raw), createdAt: raw.createdAt, openedId, channels };
+  return {
+    version: QUEUE_VERSION,
+    id: raw.id,
+    userId: readUserId(raw),
+    createdAt: raw.createdAt,
+    openedId,
+    ...(raw.mode === 'auto' ? { mode: 'auto' } : {}),
+    channels,
+  };
 }
 
 /**
@@ -390,7 +469,7 @@ export function parseQueueText(text) {
 
 /**
  * Turns a queue into a history entry. Channels never reached (still pending, when the queue was
- * ended early) are recorded as skipped.
+ * ended early) are recorded as skipped, unless an automatic run had already removed the follow.
  *
  * @param {Queue} queue
  * @param {{ now: Date }} options
@@ -403,24 +482,26 @@ export function buildHistoryEntry(queue, { now }) {
     userId: queue.userId ?? null,
     createdAt: queue.createdAt,
     finishedAt: now.toISOString(),
-    channels: queue.channels.map(({ id, login, displayName, profileImageUrl, status }) => ({
+    channels: queue.channels.map(({ id, login, displayName, profileImageUrl, status, block }) => ({
       id,
       login,
       displayName,
       profileImageUrl,
-      outcome: status === STATUS.done ? OUTCOME.unfollowed : OUTCOME.skipped,
+      outcome: status === STATUS.done || block === BLOCK.removed ? OUTCOME.unfollowed : OUTCOME.skipped,
+      ...(block ? { blocked: true } : {}),
     })),
   };
 }
 
 /**
  * True when the queue holds anything worth keeping in history: at least one channel the user
- * unfollowed or skipped. A queue ended before any step is just dropped.
+ * unfollowed or skipped, or that may have been left blocked. A queue ended before any step is
+ * just dropped.
  *
  * @param {Queue} queue
  */
 export function hasActivity(queue) {
-  return queue.channels.some((ch) => ch.status !== STATUS.pending);
+  return queue.channels.some((ch) => ch.status !== STATUS.pending || Boolean(ch.block));
 }
 
 /**
@@ -443,7 +524,7 @@ function parseHistoryEntry(raw) {
     if (!channel || !OUTCOMES.has(item.outcome)) {
       return null;
     }
-    channels.push({ ...channel, outcome: item.outcome });
+    channels.push({ ...channel, outcome: item.outcome, ...(item.blocked === true ? { blocked: true } : {}) });
   }
   return {
     version: QUEUE_VERSION,
@@ -544,15 +625,47 @@ export function markHistoryUnfollowed(entries, entryId, channelId) {
 }
 
 /**
- * @param {{ channels: Array<{ outcome: string }> }} entry
- * @returns {{ unfollowed: number, skipped: number }}
+ * Records which channels are blocked now, in every history entry of one account.
+ *
+ * @param {HistoryEntry[]} entries
+ * @param {string} userId
+ * @param {Map<string, boolean>} blocked  Channel id to blocked or not; other channels are untouched.
+ * @returns {{ entries: HistoryEntry[], changed: boolean }}
+ */
+export function setHistoryBlocked(entries, userId, blocked) {
+  let changed = false;
+  const next = entries.map((entry) => {
+    if (!belongsTo(entry, userId)) {
+      return entry;
+    }
+    let touched = false;
+    const channels = entry.channels.map((ch) => {
+      const now = blocked.get(ch.id);
+      if (now === undefined || now === Boolean(ch.blocked)) {
+        return ch;
+      }
+      touched = true;
+      const { blocked: _old, ...rest } = ch;
+      return now ? { ...rest, blocked: true } : rest;
+    });
+    changed ||= touched;
+    return touched ? { ...entry, channels } : entry;
+  });
+  return { entries: changed ? next : entries, changed };
+}
+
+/**
+ * @param {{ channels: Array<{ outcome: string, blocked?: boolean }> }} entry
+ * @returns {{ unfollowed: number, skipped: number, blocked: number }}
  */
 export function historyCounts(entry) {
   let unfollowed = 0;
+  let blocked = 0;
   for (const ch of entry.channels) {
     if (ch.outcome === OUTCOME.unfollowed) unfollowed += 1;
+    if (ch.blocked) blocked += 1;
   }
-  return { unfollowed, skipped: entry.channels.length - unfollowed };
+  return { unfollowed, skipped: entry.channels.length - unfollowed, blocked };
 }
 
 /**

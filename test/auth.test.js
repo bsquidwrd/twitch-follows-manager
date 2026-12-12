@@ -270,3 +270,47 @@ test('clearAll still clears local data when the revoke fails', async () => {
   assert.deepEqual(await auth.clearAll(), { revoked: false });
   assert.deepEqual(storage.keys(), []);
 });
+
+test('a normal sign-in never asks for block permission; blocksFor does and is remembered', async () => {
+  const { auth, location } = setup();
+  await auth.beginSignIn();
+  assert.equal(new URL(location.assigned).searchParams.get('scope'), 'user:read:follows');
+  assert.equal(auth.pendingBlocksFor(), null);
+  await auth.beginSignIn({ blocksFor: 'history' });
+  assert.equal(new URL(location.assigned).searchParams.get('scope'), 'user:read:follows user:manage:blocked_users');
+  assert.equal(auth.pendingBlocksFor(), 'history');
+});
+
+test('canManageBlocks follows the granted scopes, and a refresh without scopes keeps them', async () => {
+  const { auth, storage } = setup({
+    handler: () => ({ body: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 14000 } }),
+  });
+  assert.equal(auth.canManageBlocks(), false);
+  storage.set(KEYS.auth, SESSION);
+  assert.equal(auth.canManageBlocks(), false);
+  storage.set(KEYS.auth, { ...SESSION, scopes: ['user:read:follows', 'user:manage:blocked_users'] });
+  await auth.refresh();
+  assert.equal(auth.canManageBlocks(), true);
+});
+
+test('declining the block permission keeps the existing session', async () => {
+  const { auth, storage } = setup({ href: `${ORIGIN}/?error=access_denied&state=s` });
+  storage.set(KEYS.auth, SESSION);
+  storage.set(KEYS.pkce, { verifier: 'v', state: 's', createdAt: 1_000_000, blocksFor: 'queue' });
+  await assert.rejects(auth.completeSignIn(), /cancelled/);
+  assert.equal(auth.getSession().accessToken, 'access-1');
+});
+
+test('dropBlockPermission revokes, then signs in read-only; it keeps the session when revoking fails', async () => {
+  let status = 500;
+  const { auth, storage, location, fetch } = setup({ handler: () => ({ status }) });
+  storage.set(KEYS.auth, SESSION);
+  await assert.rejects(auth.dropBlockPermission(), /could not be reached/);
+  assert.notEqual(auth.getSession(), null);
+  assert.equal(location.assigned, null);
+  status = 200;
+  await auth.dropBlockPermission();
+  assert.equal(fetch.calls.at(-1).url, 'https://id.twitch.tv/oauth2/revoke');
+  assert.equal(auth.getSession(), null);
+  assert.equal(new URL(location.assigned).searchParams.get('scope'), 'user:read:follows');
+});

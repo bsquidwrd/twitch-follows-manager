@@ -72,7 +72,7 @@ test('clearing removes the stored key', () => {
   assert.equal(storage.keys().includes(KEYS.selection), false);
 });
 
-test('nothing is written back after Clear all or once the session ended', () => {
+test('nothing is written back after Sign out or once the session ended', () => {
   const { storage, selection } = setup();
   selection.add([ch(1)]);
   storage.clearAll();

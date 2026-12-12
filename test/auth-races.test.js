@@ -1,4 +1,4 @@
-// Races between tabs, Clear all, and in-flight validate/refresh calls.
+// Races between tabs, Sign out, and in-flight validate/refresh calls.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +50,7 @@ function fakeLocks() {
   };
 }
 
-test('a validate result that lands after Clear all does not recreate the session', async () => {
+test('a validate result that lands after Sign out does not recreate the session', async () => {
   const gate = deferred();
   const { auth, storage } = tab({
     handler: async (url) => {
@@ -72,7 +72,7 @@ test('a validate result that lands after Clear all does not recreate the session
   assert.deepEqual(storage.keys(), []);
 });
 
-test('a refresh result that lands after Clear all is dropped', async () => {
+test('a refresh result that lands after Sign out is dropped', async () => {
   const gate = deferred();
   const { auth, storage, ended } = tab({
     handler: async (url) => {
@@ -91,7 +91,7 @@ test('a refresh result that lands after Clear all is dropped', async () => {
   gate.resolve();
   await assert.rejects(refreshing, AuthRequiredError);
   assert.equal(storage.get(KEYS.auth), null);
-  assert.equal(ended.length, 0, 'Clear all is not reported as a session ending');
+  assert.equal(ended.length, 0, 'Sign out is not reported as a session ending');
 });
 
 test('a tab whose refresh token was rotated by another tab adopts the new session', async () => {
@@ -179,7 +179,7 @@ test('endSession clears the session and fires onSessionEnded once', () => {
   assert.equal(ended.length, 1);
 });
 
-test('Clear all or sign-out in another tab ends this tab\'s session', () => {
+test('Sign out in another tab ends this tab\'s session', () => {
   const { auth, storage, ended, events } = tab();
   storage.set(KEYS.auth, SESSION);
   auth.getSession();
@@ -195,7 +195,7 @@ test('Clear all or sign-out in another tab ends this tab\'s session', () => {
   assert.match(ended[0].message, /another tab/);
 });
 
-test('a hung revoke times out and Clear all still clears local data', async () => {
+test('a hung revoke times out and Sign out still clears local data', async () => {
   const { auth, storage } = tab({
     revokeTimeoutMs: 20,
     handler: (_url, init) =>

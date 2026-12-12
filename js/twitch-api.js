@@ -122,22 +122,24 @@ export function createHelixClient({
     rateLimit.remaining = null;
   }
 
-  async function send(url, token, signal) {
+  async function send(method, url, token, signal) {
     return fetchFn(url, {
+      method,
       headers: { 'Client-Id': clientId, Authorization: `Bearer ${token}` },
       signal,
     });
   }
 
   /**
-   * GET a Helix endpoint and return the parsed JSON body.
+   * Call a Helix endpoint and return the parsed JSON body, or null for 204 No Content.
    *
+   * @param {'GET' | 'PUT' | 'DELETE'} method
    * @param {string} path  e.g. "/users"
    * @param {Record<string, any>} [params]
    * @param {{ signal?: AbortSignal }} [options]
    * @returns {Promise<any>}
    */
-  async function get(path, params = {}, { signal } = {}) {
+  async function request(method, path, params = {}, { signal } = {}) {
     const url = buildUrl(baseUrl, path, params);
     let token = await auth.getAccessToken();
     let refreshed = false;
@@ -145,7 +147,7 @@ export function createHelixClient({
 
     for (;;) {
       await waitForBucket(signal);
-      const res = await send(url, token, signal);
+      const res = await send(method, url, token, signal);
       readRateLimit(res);
 
       if (res.status === 401 && !refreshed) {
@@ -176,9 +178,13 @@ export function createHelixClient({
         }
         throw new HelixError(res.status, message);
       }
-      return res.json();
+      return res.status === 204 ? null : res.json();
     }
   }
+
+  const get = (path, params, options) => request('GET', path, params, options);
+  const put = (path, params, options) => request('PUT', path, params, options);
+  const del = (path, params, options) => request('DELETE', path, params, options);
 
   /**
    * Yields each page's `data` array, following pagination.cursor until it is empty.
@@ -214,5 +220,5 @@ export function createHelixClient({
     return all;
   }
 
-  return { get, pages, getAll, rateLimit };
+  return { get, put, del, pages, getAll, rateLimit };
 }

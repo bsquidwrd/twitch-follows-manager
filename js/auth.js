@@ -14,12 +14,12 @@
  * Other failures (network, 5xx, 429) keep the session so a later call can retry.
  *
  * Every "you must sign in again" condition goes through endSession(), which removes the session
- * and fires onSessionEnded once. Another tab removing the session (sign-out or Clear all) is
+ * and fires onSessionEnded once. Another tab removing the session (Sign out) is
  * picked up through the storage event and ends this tab's session the same way.
  *
  * A generation counter moves whenever the session is ended, signed out, or cleared. Validate
  * and refresh results that arrive after it moved are dropped, so a slow response can never
- * write tokens back after Clear all.
+ * write tokens back after Sign out.
  *
  * Everything that touches the browser (fetch, location, history, storage, clock) is injected so
  * the logic can run under node --test.
@@ -27,6 +27,7 @@
 
 import {
   AUTHORIZE_URL,
+  BLOCK_SCOPE,
   CLIENT_ID,
   REVOKE_URL,
   SCOPES,
@@ -43,7 +44,7 @@ const EXPIRY_MARGIN_MS = 60 * 1000;
 /** A pending sign-in older than this is ignored (Twitch codes expire after 10 minutes). */
 const PKCE_MAX_AGE_MS = 15 * 60 * 1000;
 
-/** Give up on the revoke call after this long so Clear all can always finish. */
+/** Give up on the revoke call after this long so Sign out can always finish. */
 const REVOKE_TIMEOUT_MS = 12 * 1000;
 
 /** navigator.locks name that serializes token refreshes across tabs. */
@@ -192,7 +193,7 @@ export function createAuth({
       accessToken: body.access_token,
       refreshToken: body.refresh_token,
       expiresAt: now() + Number(body.expires_in ?? 0) * 1000,
-      scopes: Array.isArray(body.scope) ? body.scope : SCOPES,
+      scopes: Array.isArray(body.scope) ? body.scope : (previous?.scopes ?? SCOPES),
       userId: previous?.userId ?? null,
       login: previous?.login ?? null,
     };
@@ -244,20 +245,34 @@ export function createAuth({
     });
   }
 
-  async function beginSignIn() {
+  /** True when the user has allowed Ink Sweep to manage their block list. */
+  function canManageBlocks() {
+    return getSession()?.scopes?.includes(BLOCK_SCOPE) ?? false;
+  }
+
+  /**
+   * @param {{ blocksFor?: string }} [options]  Also ask for permission to manage the block list.
+   *   `blocksFor` names the tab that needs it, and comes back from pendingBlocksFor().
+   */
+  async function beginSignIn({ blocksFor } = {}) {
     const verifier = generateVerifier();
     const state = generateState();
     const challenge = await challengeFromVerifier(verifier);
-    storage.set(KEYS.pkce, { verifier, state, createdAt: now() });
+    storage.set(KEYS.pkce, { verifier, state, createdAt: now(), ...(blocksFor ? { blocksFor } : {}) });
     location.assign(
       buildAuthorizeUrl({
         clientId: CLIENT_ID,
         redirectUri: redirectUri(location),
         state,
         challenge,
-        scopes: SCOPES,
+        scopes: blocksFor ? [...SCOPES, BLOCK_SCOPE] : SCOPES,
       }),
     );
+  }
+
+  /** The tab a pending sign-in asked for block permission for. Read it before completeSignIn(). */
+  function pendingBlocksFor() {
+    return storage.get(KEYS.pkce)?.blocksFor ?? null;
   }
 
   /**
@@ -459,6 +474,30 @@ export function createAuth({
     return info;
   }
 
+  /** @returns {Promise<boolean>} false when Twitch could not revoke the token. */
+  async function revoke(token) {
+    try {
+      const res = await postForm(REVOKE_URL, { client_id: CLIENT_ID, token }, AbortSignal.timeout(revokeTimeoutMs));
+      // 400 "Invalid token" means the token is already unusable, which is the goal.
+      return res.ok || res.status === 400;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Gives up the block list permission: revokes the current token, then signs in again with
+   * read-only access. Keeps the session and throws when Twitch cannot revoke the token.
+   */
+  async function dropBlockPermission() {
+    const session = getSession();
+    if (session && !(await revoke(session.accessToken))) {
+      throw new Error('Twitch could not be reached to remove the permission. Try again shortly.');
+    }
+    signOut();
+    await beginSignIn();
+  }
+
   /** Drops the stored session without contacting Twitch. */
   function signOut() {
     generation += 1;
@@ -467,7 +506,7 @@ export function createAuth({
   }
 
   /**
-   * "Clear all": remove every app key, then revoke the access token with Twitch. Local data is
+   * "Sign out": remove every app key, then revoke the access token with Twitch. Local data is
    * cleared first, so it is gone even when the revoke fails or hangs (it times out after
    * revokeTimeoutMs).
    *
@@ -479,25 +518,14 @@ export function createAuth({
     generation += 1;
     live = false;
     storage.clearAll();
-    let revoked = true;
-    if (session) {
-      try {
-        const res = await postForm(
-          REVOKE_URL,
-          { client_id: CLIENT_ID, token: session.accessToken },
-          AbortSignal.timeout(revokeTimeoutMs),
-        );
-        // 400 "Invalid token" means the token is already unusable, which is the goal.
-        revoked = res.ok || res.status === 400;
-      } catch {
-        revoked = false;
-      }
-    }
-    return { revoked };
+    return { revoked: session ? await revoke(session.accessToken) : true };
   }
 
   return {
     beginSignIn,
+    pendingBlocksFor,
+    canManageBlocks,
+    dropBlockPermission,
     completeSignIn,
     getSession,
     getAccessToken,

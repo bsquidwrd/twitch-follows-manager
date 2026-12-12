@@ -4,8 +4,8 @@
  * Startup: finish a sign-in redirect if present, validate the session (hourly after, and when
  * the tab becomes visible if an hour has passed, since background timers drift), load the
  * signed-in user, show the header and tabs, then call each view's init function with a ViewContext.
- * "Clear all", the session ending, or "Clear all" in another tab aborts ctx.signal so views stop
- * background work. If the user cannot be loaded, the header still shows "Clear all" and a Retry
+ * "Sign out", the session ending, or "Sign out" in another tab aborts ctx.signal so views stop
+ * background work. If the user cannot be loaded, the header still shows "Sign out" and a Retry
  * button.
  */
 
@@ -13,10 +13,12 @@ import { CLIENT_ID, VALIDATE_INTERVAL_MS } from './config.js';
 import { KEYS, PREFIX, storage } from './storage.js';
 import { AuthRequiredError, createAuth } from './auth.js';
 import { createHelixClient } from './twitch-api.js';
+import { confirmDialog } from './dialog.js';
 import { createSelection } from './selection.js';
 import { TABS, createTabs } from './tabs.js';
 import { initFollowsView } from './views/follows.js';
 import { initQueueView } from './views/queue.js';
+import { isAuto, parseStoredQueue } from './views/queue-model.js';
 
 /**
  * Everything a view gets. Views render only inside their own root element.
@@ -26,11 +28,16 @@ import { initQueueView } from './views/queue.js';
  * @property {{ id: string, login: string, displayName: string, profileImageUrl: string }} user
  *   The signed-in user.
  * @property {EventTarget} bus  Shared event bus; event names are in js/events.js.
- * @property {AbortSignal} signal  Aborts on "Clear all" or when the session ends. Pass it to api calls and
+ * @property {AbortSignal} signal  Aborts on "Sign out" or when the session ends. Pass it to api calls and
  *   runThrottled, and remove any window/document listeners when it fires.
  * @property {import('./storage.js').AppStorage} storage  Namespaced storage; keys in KEYS.
  * @property {import('./selection.js').Selection} selection  Selected channels, shared by both views.
  * @property {ReturnType<typeof createTabs>} tabs  Switches tabs and sets their labels; names in TABS.
+ * @property {{ allowed: () => boolean, request: (tab: string) => Promise<void>, drop: () => Promise<void>,
+ *   grantedFor: string | null }} blocks  Permission to manage the user's block list. `request` and
+ *   `drop` leave the page for Twitch. `grantedFor` is the tab a request just came back for.
+ * @property {(options: { title: string, body: string[], confirm: string, danger?: boolean }) => Promise<boolean>} confirm
+ *   Asks in a modal (js/dialog.js). The page keeps running meanwhile, so re-check state afterwards.
  * @property {(message: string, options?: { error?: boolean }) => void} notify  Shows a banner.
  * @property {(message: string) => void} announce  Reads a message out to screen readers, from any tab.
  */
@@ -43,7 +50,7 @@ const els = {
   account: $('account'),
   accountAvatar: /** @type {HTMLImageElement} */ ($('account-avatar')),
   accountName: $('account-name'),
-  clearAll: /** @type {HTMLButtonElement} */ ($('clear-all')),
+  signOut: /** @type {HTMLButtonElement} */ ($('sign-out')),
   retry: /** @type {HTMLButtonElement} */ ($('retry')),
   notice: $('notice'),
   signedOut: $('signed-out'),
@@ -141,7 +148,7 @@ async function loadUser() {
   };
 }
 
-/** Account area without a loaded user: just "Clear all" and Retry, so the page is never stuck. */
+/** Account area without a loaded user: just "Sign out" and Retry, so the page is never stuck. */
 function showUserLoadFailed() {
   els.loading.hidden = true;
   els.signedOut.hidden = true;
@@ -173,7 +180,8 @@ function onVisibilityChange() {
   }
 }
 
-async function startSignedIn() {
+/** @param {{ grantedFor?: string | null }} [options]  See ViewContext.blocks. */
+async function startSignedIn({ grantedFor = null } = {}) {
   els.loading.hidden = false;
   let validation;
   try {
@@ -222,10 +230,18 @@ async function startSignedIn() {
   window.addEventListener('storage', (event) => event.key === PREFIX + KEYS.selection && selection.sync(), { signal });
   document.addEventListener('visibilitychange', () => selection.sync(), { signal });
 
+  const blocks = {
+    allowed: auth.canManageBlocks,
+    request: (tab) => auth.beginSignIn({ blocksFor: tab }),
+    drop: auth.dropBlockPermission,
+    grantedFor,
+  };
+  const confirm = (options) => confirmDialog({ ...options, signal });
   /** @type {ViewContext} */
-  const ctx = { api, user, bus, signal, storage, selection, tabs, notify, announce };
+  const ctx = { api, user, bus, signal, storage, selection, tabs, blocks, confirm, notify, announce };
   initFollowsView(els.followsView, ctx);
   initQueueView({ queueRoot: els.queueView, historyRoot: els.historyView }, ctx);
+  if (grantedFor) tabs.show(grantedFor);
 }
 
 async function onSignIn() {
@@ -238,14 +254,26 @@ async function onSignIn() {
   }
 }
 
-async function onClearAll() {
-  const ok = window.confirm(
-    'Clear all? This signs you out, revokes Ink Sweep\'s access with Twitch, and deletes your saved selection, queue, and history.',
-  );
+async function onSignOut() {
+  const body = [
+    'This deletes your selection, any unfinished queue, and your history from this browser, and removes Ink Sweep\'s access to your Twitch account.',
+  ];
+  if (isAuto(parseStoredQueue(storage.get(KEYS.queue)).queue)) {
+    body.push(
+      'Your automatic queue isn\'t finished. If it is in the middle of a channel, that channel could stay blocked. To avoid that, cancel and let the queue finish, or stop it first.',
+    );
+  }
+  const ok = await confirmDialog({
+    title: 'Sign out and delete your data?',
+    body,
+    confirm: 'Sign out',
+    danger: true,
+    signal: appSession?.signal,
+  });
   if (!ok) {
     return;
   }
-  els.clearAll.disabled = true;
+  els.signOut.disabled = true;
   // Stop views and the validate timer before anything is awaited, so nothing in flight keeps
   // using the session while it is being cleared.
   endAppSession();
@@ -253,13 +281,13 @@ async function onClearAll() {
   try {
     ({ revoked } = await auth.clearAll());
   } finally {
-    els.clearAll.disabled = false;
+    els.signOut.disabled = false;
   }
   if (revoked) {
-    showSignedOut('All data cleared, Ink Sweep\'s access token revoked (or already expired), and you are signed out.');
+    showSignedOut('You are signed out, your saved data is deleted, and Ink Sweep no longer has access to your Twitch account.');
   } else {
     showSignedOut(
-      'Local data cleared and you are signed out, but Twitch could not be reached to revoke access. You can disconnect Ink Sweep under Connections in your Twitch settings.',
+      'You are signed out and your saved data is deleted, but Twitch could not be reached to remove Ink Sweep\'s access. You can disconnect Ink Sweep under Connections in your Twitch settings.',
       { error: true },
     );
   }
@@ -293,22 +321,28 @@ async function main() {
   window.addEventListener('scroll', updateToTop, { passive: true });
   window.addEventListener('resize', updateToTop);
   els.signIn.addEventListener('click', onSignIn);
-  els.clearAll.addEventListener('click', onClearAll);
+  els.signOut.addEventListener('click', onSignOut);
   els.retry.addEventListener('click', onRetry);
   document.addEventListener('visibilitychange', onVisibilityChange);
 
+  const blocksFor = auth.pendingBlocksFor();
+  let signedIn = false;
   try {
-    await auth.completeSignIn();
+    signedIn = await auth.completeSignIn();
   } catch (error) {
-    showSignedOut(error.message, { error: true });
-    return;
+    if (auth.getSession() === null) {
+      showSignedOut(error.message, { error: true });
+      return;
+    }
+    // Declining the extra block permission leaves the existing sign-in as it was.
+    notify(blocksFor ? `${error.message} Nothing changed, and you are still signed in.` : error.message, { error: true });
   }
 
   if (auth.getSession() === null) {
     showSignedOut();
     return;
   }
-  await startSignedIn();
+  await startSignedIn({ grantedFor: signedIn && auth.canManageBlocks() ? blocksFor : null });
 }
 
 main();

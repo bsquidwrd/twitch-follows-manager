@@ -6,6 +6,15 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Privacy policy - Ink Sweep</title>
+  <meta name="description" content="What Ink Sweep can access on Twitch, what it saves in your browser, and how to delete it.">
+  <!-- Link previews (Discord, Slack, and so on). og:url must be absolute. -->
+  <meta name="theme-color" content="#6441a5">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Ink Sweep">
+  <meta property="og:title" content="Privacy policy">
+  <meta property="og:description" content="What Ink Sweep can access on Twitch, what it saves in your browser, and how to delete it.">
+  <meta property="og:url" content="https://follows.bsquidwrd.dev/privacy.html">
+  <meta name="twitter:card" content="summary">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/base.css">
 </head>
@@ -23,18 +32,26 @@
       <p>Ink Sweep runs in your browser and has no server of its own. The people who run it never receive your Twitch login, your follow list, or anything else you do in the app.</p>
 
       <h2>Twitch access</h2>
-      <p>You sign in on Twitch's own site, so Ink Sweep never sees your password. The only permission it requests is <code>user:read:follows</code>, which lets it read the list of channels you follow. It can't follow, unfollow, chat, or change anything on your account.</p>
+      <p>You sign in on Twitch's own site, so Ink Sweep never sees your password. Signing in asks for one permission, <code>user:read:follows</code>, which lets it read the list of channels you follow. With only that permission, it can't change anything on your account.</p>
+      <p>Automatic unfollowing, and the Block and Unblock buttons in History, are optional. The first time you use one, the app asks for a second permission, <code>user:manage:blocked_users</code>, which lets it see and change your block list. It uses that permission to:</p>
+      <ul>
+        <li>Block each channel in an automatic queue you start, which removes your follow and any follow that channel has of you. It then unblocks the channel, unless you chose to keep it blocked or had already blocked it.</li>
+        <li>Block or unblock a channel when you choose to in History.</li>
+        <li>Check which channels in your queue and history are blocked.</li>
+      </ul>
+      <p>To take the second permission away, select a channel, open the Queue tab, and choose "Go back to read-only access". "Sign out" removes it too.</p>
 
       <h2>Data saved in your browser</h2>
       <p>The app saves these in your browser's <code>localStorage</code>, on this device only:</p>
       <ul>
-        <li>Your sign-in session, which is the access and refresh tokens from Twitch, when the access token expires, the permission you granted, and your Twitch user ID and username.</li>
+        <li>Your sign-in session, which is the access and refresh tokens from Twitch, when the access token expires, the permissions you granted, and your Twitch user ID and username.</li>
         <li>Temporary sign-in data, used to check that a sign-in started in this browser.</li>
         <li>The channels you have selected but not yet put in a queue.</li>
+        <li>Whether you view your follows as a list or a grid.</li>
         <li>Any unfinished unfollow queue.</li>
         <li>Your queue history.</li>
       </ul>
-      <p>The selection, queue, and history hold your Twitch user ID and the channels in them. The queue and history also hold what happened to each channel. Your full follow list isn't saved. The app loads it from Twitch on every visit.</p>
+      <p>The selection, queue, and history hold your Twitch user ID and the channels in them. The queue and history also hold what happened to each channel, including whether it was left blocked. Your full follow list isn't saved. The app loads it from Twitch on every visit.</p>
 
       <h2>Where data goes</h2>
       <p>Your browser sends your token and the app's requests directly to Twitch. Channel images load from Twitch's image servers. As with any site you visit, Twitch can see your IP address and basic browser details. The <a href="https://legal.twitch.com/legal/privacy-notice/" rel="noopener noreferrer">Twitch Privacy Notice</a> covers what Twitch does with that data.</p>
@@ -46,8 +63,8 @@
       <p>Ink Sweep has no analytics, advertising, or third-party scripts, and it sets no cookies.</p>
 
       <h2>Deleting your data</h2>
-      <p>"Clear all", at the top of the app while you're signed in, deletes everything the app saved in this browser and asks Twitch to revoke the access token. If the app can't reach Twitch, your saved data is still deleted, and you can disconnect Ink Sweep under <a href="https://www.twitch.tv/settings/connections" rel="noopener noreferrer">Connections in your Twitch settings</a>.</p>
-      <p>If your session ends without "Clear all", your selection, queue, and history stay in this browser. Sign in again and use "Clear all", or delete this site's data in your browser settings.</p>
+      <p>"Sign out", at the top of the app while you're signed in, deletes everything the app saved in this browser and asks Twitch to revoke the access token. If the app can't reach Twitch, your saved data is still deleted, and you can disconnect Ink Sweep under <a href="https://www.twitch.tv/settings/connections" rel="noopener noreferrer">Connections in your Twitch settings</a>.</p>
+      <p>If your session ends without you choosing "Sign out", your selection, queue, and history stay in this browser. Sign in again and use "Sign out", or delete this site's data in your browser settings.</p>
 
       <h2>Questions and changes</h2>
       <p>Ask questions by opening an issue in the <a href="https://github.com/bsquidwrd/twitch-follows-manager/issues" rel="noopener noreferrer">Ink Sweep repository on GitHub</a>. Issues are public, so leave out anything private. If this policy changes, the new version will appear on this page with a new date.</p>

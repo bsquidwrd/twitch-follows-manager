@@ -1,15 +1,16 @@
 /**
  * Namespaced, failure-tolerant wrapper around localStorage.
  *
- * Every key the app writes starts with PREFIX, so "Clear all" can remove exactly the app's keys
+ * Every key the app writes starts with PREFIX, so "Sign out" can remove exactly the app's keys
  * and nothing else. Values are stored as JSON. Every access is wrapped in try/catch: storage can
  * be missing or throw (private mode, quota, blocked site data), and the app must keep working
  * without it, so reads fall back to a default and writes report failure by returning false.
  *
- * Key ownership (add new keys here so "Clear all" and reviewers can see them in one place):
+ * Key ownership (add new keys here so "Sign out" and reviewers can see them in one place):
  *   KEYS.auth       foundation (js/auth.js): tokens and user id
  *   KEYS.pkce       foundation (js/auth.js): verifier and state during the sign-in redirect
  *   KEYS.selection  js/selection.js: channels selected but not yet in a queue
+ *   KEYS.followsView js/views/follows.js: list or grid
  *   KEYS.queue      js/views/queue.js: the in-progress unfollow queue
  *   KEYS.history    js/views/queue.js: finished queues
  */
@@ -20,6 +21,7 @@ export const KEYS = Object.freeze({
   auth: 'auth',
   pkce: 'pkce',
   selection: 'selection',
+  followsView: 'follows-view',
   queue: 'queue',
   history: 'history',
 });
