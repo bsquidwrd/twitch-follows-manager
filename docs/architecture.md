@@ -23,7 +23,7 @@ The app has three areas: the shell (sign-in, storage, API client, shared plumbin
 | `js/selection.js` | Shell | The selected channels, shared by both views and saved in the browser |
 | `js/tabs.js` | Shell | Follows, Queue, and History tabs |
 | `js/time.js` | Shell | Abortable `sleep()` |
-| `js/views/follows.js`, `js/views/follows-*.js`, `css/follows.css` | Follow list | Follow list, filters, search, sort, checkboxes, VOD loading |
+| `js/views/follows.js`, `js/views/follows-*.js`, `css/follows.css` | Follow list | Follow list and grid, filters, search, sort, checkboxes, VOD loading |
 | `js/views/queue.js`, `js/views/queue-*.js`, `css/queue.css` | Unfollow queue | Selection review, unfollow queue, follow re-check, automatic unfollowing (`queue-auto.js`), history |
 | `test/follows*.test.js` | Follow list | Tests for the follow list's pure logic |
 | `test/queue*.test.js` | Unfollow queue | Tests for the queue's pure logic |
@@ -120,7 +120,7 @@ ctx.bus.addEventListener(EVENTS.selectionChanged, () => render(ctx.selection.cha
 
 ## Tabs
 
-`js/tabs.js` switches between the Follows, Queue, and History panels by setting `hidden`. Panels are never rebuilt on a switch, so search text, filters, and the current page stay as they were. The shell opens Follows after sign-in, and the queue view opens Queue instead when it resumes a saved queue. The queue view also sets the Queue tab's label.
+`js/tabs.js` switches between the Follows, Queue, and History panels by setting `hidden`. Panels are never rebuilt on a switch, so search text, filters, and how far the follow list is expanded stay as they were. The shell opens Follows after sign-in, and the queue view opens Queue instead when it resumes a saved queue. The queue view also sets the Queue tab's label.
 
 Live regions inside a hidden panel are never read out, so use `ctx.announce` for screen reader messages that can arrive while another tab is open.
 
@@ -133,6 +133,7 @@ All keys are prefixed with `inksweep:` and listed in `KEYS` in `js/storage.js`. 
 | `KEYS.auth` | Shell | Access token, refresh token, expiry, user id, login |
 | `KEYS.pkce` | Shell | Verifier and state during the sign-in redirect |
 | `KEYS.selection` | Shell | Channels selected but not yet in a queue, tagged with the Twitch user id they belong to. Removed when nothing is selected |
+| `KEYS.followsView` | Follow list | `list` or `grid` |
 | `KEYS.queue` | Unfollow queue | In-progress unfollow queue, tagged with the Twitch user id it belongs to |
 | `KEYS.history` | Unfollow queue | Finished queues, each tagged with its Twitch user id. Only the signed-in account's queue and history are shown |
 

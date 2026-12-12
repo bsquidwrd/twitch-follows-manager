@@ -10,6 +10,7 @@
  *   KEYS.auth       foundation (js/auth.js): tokens and user id
  *   KEYS.pkce       foundation (js/auth.js): verifier and state during the sign-in redirect
  *   KEYS.selection  js/selection.js: channels selected but not yet in a queue
+ *   KEYS.followsView js/views/follows.js: list or grid
  *   KEYS.queue      js/views/queue.js: the in-progress unfollow queue
  *   KEYS.history    js/views/queue.js: finished queues
  */
@@ -20,6 +21,7 @@ export const KEYS = Object.freeze({
   auth: 'auth',
   pkce: 'pkce',
   selection: 'selection',
+  followsView: 'follows-view',
   queue: 'queue',
   history: 'history',
 });

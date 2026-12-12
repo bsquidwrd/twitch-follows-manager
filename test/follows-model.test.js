@@ -3,15 +3,14 @@ import assert from 'node:assert/strict';
 
 import {
   FILTERS,
-  PAGE_SIZES,
   SORTS,
   countSummary,
   filterChannels,
   followDuration,
   mapVodResult,
   mergeChannels,
-  paginate,
   resizedImageUrl,
+  selectAllText,
   sortChannels,
   visibleChannels,
   visibleSelectionState,
@@ -154,25 +153,10 @@ test('followDuration counts calendar years, months, and days', () => {
   assert.equal(followDuration('', now), '');
 });
 
-test('paginate slices pages and reports positions', () => {
-  const many = Array.from({ length: 179 }, (_, i) => ({ id: String(i + 1) }));
-  assert.equal(PAGE_SIZES[0], 25);
-
-  const first = paginate(many, { page: 1, pageSize: 25 });
-  assert.deepEqual(
-    { ...first, rows: first.rows.length },
-    { rows: 25, page: 1, pages: 8, from: 1, to: 25 },
-  );
-  const last = paginate(many, { page: 8, pageSize: 25 });
-  assert.deepEqual(last.rows.map((r) => r.id), ['176', '177', '178', '179']);
-  assert.deepEqual([last.from, last.to], [176, 179]);
-  assert.equal(paginate(many, { page: 1, pageSize: 100 }).pages, 2);
-});
-
-test('paginate clamps a page past the end and handles an empty list', () => {
-  const rows25 = Array.from({ length: 25 }, (_, i) => ({ id: String(i) }));
-  assert.equal(paginate(rows25, { page: 2, pageSize: 25 }).page, 1);
-  assert.deepEqual(paginate([], { page: 3, pageSize: 25 }), { rows: [], page: 1, pages: 1, from: 0, to: 0 });
+test('selectAllText says how many channels it covers', () => {
+  assert.equal(selectAllText(312, 312), 'Select all 312');
+  assert.equal(selectAllText(38, 312), 'Select all 38 matching');
+  assert.equal(selectAllText(0, 312), 'Select all');
 });
 
 test('mapVodResult maps a found VOD', () => {

@@ -10,7 +10,8 @@ Early development. See Development below to run it locally.
 
 - Log in with Twitch and see every channel you follow, with its profile picture, username, offline image, follow date, and how long you've followed it.
 - See which channels are live right now, and filter the list to live or offline channels.
-- Search by username, sort by follow date, and choose how many channels to show per page.
+- Search by username, sort by follow date, and switch between a detailed list and a grid of small squares.
+- Select every channel that matches your search and filter at once.
 - Load each channel's latest VOD and its date when you want them, or see "No VODs" when there isn't one. This can take a few seconds, or longer if you follow a lot of channels.
 - Follows, the unfollow queue, and history each have their own tab. The Queue tab shows how far along you are from any tab.
 - Select channels, review them in the Queue tab, then work through them one at a time. The queue opens each channel in a new tab, then checks that the unfollow went through before marking it done.

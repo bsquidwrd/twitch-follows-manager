@@ -180,12 +180,7 @@
 
 /* Rows. */
 
-.follows-list:focus {
-  outline: none;
-}
-
-/* Keeps the list start, and a control reached with the keyboard, clear of the sticky selection bar. */
-.follows-list,
+/* Keeps a control reached with the keyboard clear of the sticky selection bar. */
 .follows-row a,
 .follows-check {
   scroll-margin-top: 9rem;
@@ -338,16 +333,102 @@
   color: var(--muted);
 }
 
-.follows-pager {
+.follows-more {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 8px var(--gap);
+  color: var(--muted);
 }
 
-.follows-pager .button:disabled {
-  cursor: default;
+/* Grid view: the same rows as small squares. The checkbox label covers the whole square. */
+
+.follows-tile-name,
+.follows-tile-link {
+  display: none;
+}
+
+.follows-list.is-grid {
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+}
+
+.is-grid .follows-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  aspect-ratio: 1;
+  padding: 12px 8px;
+  text-align: center;
+}
+
+.is-grid .follows-row:hover {
+  background: var(--bg);
+}
+
+.is-grid .follows-row.is-selected {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.is-grid .follows-check-wrap {
+  position: absolute;
+  inset: 0;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px;
+}
+
+.is-grid .follows-avatar {
+  width: 56px;
+  height: 56px;
+}
+
+.is-grid .follows-info {
+  width: 100%;
+}
+
+.is-grid .follows-title {
+  justify-content: center;
+}
+
+.is-grid .follows-tile-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.is-grid .follows-duration {
+  font-size: 0.8rem;
+}
+
+.is-grid .follows-tile-link {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.is-grid .follows-tile-link:hover {
+  color: var(--accent);
+}
+
+.is-grid .follows-name,
+.is-grid .follows-login,
+.is-grid .follows-date,
+.is-grid .follows-duration-label,
+.is-grid .follows-vod,
+.is-grid .follows-offline {
+  display: none;
 }
 
 @media (max-width: 600px) {

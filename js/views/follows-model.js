@@ -153,34 +153,24 @@ export function followDuration(iso, now) {
   return [years > 0 && unit(years, 'year'), rest > 0 && unit(rest, 'month')].filter(Boolean).join(', ');
 }
 
-/** Page sizes the user can pick; the first is the default. */
-export const PAGE_SIZES = Object.freeze([25, 50, 75, 100]);
+/** Ways to show the channels. */
+export const VIEWS = Object.freeze({ list: 'list', grid: 'grid' });
+
+/** How many channels show at first, and how many more "Show more" adds. Grid squares are smaller. */
+export const BATCH_SIZES = Object.freeze({ [VIEWS.list]: 50, [VIEWS.grid]: 100 });
 
 /**
- * One page of rows. A page past the end (for example after unfollowing the last channels on it)
- * becomes the last page.
- *
- * @param {FollowRow[]} rows
- * @param {{ page: number, pageSize: number }} state  page starts at 1.
- * @returns {{ rows: FollowRow[], page: number, pages: number, from: number, to: number }}
- *   from and to are 1-based positions in rows, both 0 when there are none.
+ * @param {number} matching  Channels that fit the filter and search, shown or not.
+ * @param {number} total
+ * @returns {string}
  */
-export function paginate(rows, { page, pageSize }) {
-  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
-  const current = Math.min(Math.max(1, page), pages);
-  const start = (current - 1) * pageSize;
-  const pageRows = rows.slice(start, start + pageSize);
-  return {
-    rows: pageRows,
-    page: current,
-    pages,
-    from: pageRows.length === 0 ? 0 : start + 1,
-    to: start + pageRows.length,
-  };
+export function selectAllText(matching, total) {
+  if (matching === 0) return 'Select all';
+  return matching === total ? `Select all ${total}` : `Select all ${matching} matching`;
 }
 
 /**
- * Whether every, some, or none of the visible rows is selected. Drives the "select this page"
+ * Whether every, some, or none of the visible rows is selected. Drives the "Select all"
  * checkbox (checked, indeterminate, unchecked).
  *
  * @param {Set<string>} selected
