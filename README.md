@@ -11,11 +11,13 @@ Early development. See Development below to run it locally.
 - Log in with Twitch and see every channel you follow, with its profile picture, username, offline image, follow date, and how long you've followed it.
 - See which channels are live right now, and filter the list to live or offline channels.
 - Search by username, sort by follow date, and choose how many channels to show per page.
-- See each channel's latest VOD with its date, or "No VODs" when there isn't one.
+- Load each channel's latest VOD and its date when you want them, or see "No VODs" when there isn't one. This can take a few seconds, or longer if you follow a lot of channels.
 - Follows, the unfollow queue, and history each have their own tab. The Queue tab shows how far along you are from any tab.
 - Select channels, review them in the Queue tab, then work through them one at a time. The queue opens each channel in a new tab, then checks that the unfollow went through before marking it done.
+- Or let the queue unfollow for you. Automatic mode is optional: it blocks each channel, which removes the follow, then unblocks it unless you choose to keep it blocked. You can stop it at any time.
+- Block or unblock channels from your history.
 - Keep a history of past queues, and search it by display name or login to find and re-follow a channel later.
-- Clear all saved data with one button.
+- Sign out to delete all saved data and remove the app's access to your Twitch account.
 
 ## Supported devices
 
@@ -27,13 +29,16 @@ The full policy is at [follows.bsquidwrd.dev/privacy.html](https://follows.bsqui
 
 - **No server.** The app is a static page on GitHub Pages. Your browser sends your login token and API requests directly to Twitch, and nothing goes to the people who run Ink Sweep.
 - **No tracking.** No analytics, cookies, or third-party scripts, fonts, or CDNs. Everything is served from this repo. The only outside requests go to Twitch, for the API and for channel images.
-- **Read-only access.** The only permission requested is `user:read:follows`. The app cannot follow, unfollow, chat, or change anything on your account.
-- **Local storage only.** Your login, the channels you have selected, any unfinished queue, and queue history are saved in your browser so they survive restarts. "Clear all" removes everything the app has stored.
+- **Read-only by default.** Signing in asks only for `user:read:follows`, which cannot change anything on your account. Automatic unfollowing and the Block and Unblock buttons also need `user:manage:blocked_users`. The app asks for it the first time you use one of them, and you can go back to read-only access later.
+- **Local storage only.** Your login, the channels you have selected, any unfinished queue, and queue history are saved in your browser so they survive restarts. "Sign out" removes everything the app has stored.
 - **Isolated domain.** The app runs on its own subdomain, so no other site shares its storage.
 
-## Why unfollowing is manual
+## Manual and automatic unfollowing
 
-Twitch removed the API endpoints for following and unfollowing channels in July 2021. No app using the official API can unfollow on your behalf. The queue keeps the manual step as quick as possible: one click to open the channel, one click on Unfollow, and the app tracks the rest.
+Twitch removed the API endpoints for following and unfollowing channels in July 2021, so no app using the official API can unfollow a channel directly. There are two ways to work through a queue:
+
+- **Manual (the default).** One click to open the channel, one click on Unfollow, and the app tracks the rest. It never blocks anyone.
+- **Automatic.** The app blocks each channel, checks that the follow is gone, then unblocks it. Blocking removes follows in both directions, so a channel that follows you stops following you too, and unblocking does not bring either follow back. Channels you had already blocked stay blocked. If a run is interrupted, the app offers to finish it on your next visit.
 
 ## How it works
 
@@ -41,6 +46,7 @@ Twitch removed the API endpoints for following and unfollowing channels in July 
 - Signs in with Twitch's OAuth PKCE flow, which is built for apps without a server.
 - Uses these Twitch API endpoints:
   - Get Followed Channels: the follow list, follow dates, and unfollow checks.
+  - Get User Block List, Block User, and Unblock User: automatic unfollowing, and Block and Unblock in History. Only with the extra permission.
   - Get Users: usernames, profile pictures, and offline images.
   - Get Streams: live status.
   - Get Videos: each channel's latest VOD.

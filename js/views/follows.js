@@ -2,8 +2,8 @@
  * Follow list view (with css/follows.css and js/views/follows-model.js).
  *
  * Loads Get Followed Channels (all pages), enriches with Get Users and Get Streams (100 ids per
- * call), renders one page of rows with filter / search / sort and selection, fetches each channel's latest
- * VOD in the background with runThrottled() and shows progress. Ticked channels go into
+ * call), renders one page of rows with filter / search / sort and selection. Each channel's latest VOD
+ * is fetched only when the user asks, with runThrottled() and a progress bar. Ticked channels go into
  * ctx.selection, which the Queue tab reviews and starts. EVENTS.unfollowed drops rows.
  *
  * Pure logic lives in follows-model.js. This file only touches the DOM and the API.
@@ -90,7 +90,7 @@ function cdnImage(original, small, props) {
   return img;
 }
 
-/** True when an error means "stop quietly" (sign-out, clear all, or session lost). */
+/** True when an error means "stop quietly" (signed out or session lost). */
 function isQuietStop(error, signal) {
   return signal.aborted || error instanceof AuthRequiredError || error?.name === 'AbortError';
 }
@@ -253,9 +253,22 @@ export function initFollowsView(root, ctx) {
   );
 
   const progress = /** @type {HTMLProgressElement} */ (el('progress', { max: 1, value: 0 }));
-  const progressText = el('span', { className: 'follows-progress-text' });
+  // Focusable by script: it takes over focus from the load button, which hides while loading.
+  const progressText = el('span', { className: 'follows-progress-text', tabIndex: -1 });
   const progressBox = el('div', { className: 'follows-progress', hidden: true }, progressText, progress);
   progress.setAttribute('aria-label', 'Latest VOD loading progress');
+  const loadVodsButton = /** @type {HTMLButtonElement} */ (
+    el('button', { type: 'button', className: 'button', textContent: 'Load latest VODs', 'aria-describedby': 'follows-vod-hint' })
+  );
+  const vodPrompt = el(
+    'div',
+    { className: 'follows-progress' },
+    loadVodsButton,
+    el('span', {
+      id: 'follows-vod-hint',
+      textContent: 'This may take a few seconds, or longer if you follow a lot of channels.',
+    }),
+  );
 
   // Focusable by script, so focus lands on the new page's channels after changing pages.
   const list = el('ul', { className: 'follows-list', tabIndex: -1, 'aria-label': 'Channels on this page' });
@@ -276,7 +289,7 @@ export function initFollowsView(root, ctx) {
     nextPage,
   );
 
-  const body = el('div', { className: 'follows-body', hidden: true }, toolbar, selectionBar, progressBox, list, empty, pager);
+  const body = el('div', { className: 'follows-body', hidden: true }, toolbar, selectionBar, progressBox, vodPrompt, list, empty, pager);
   root.replaceChildren(heading, status, body);
 
   // Rendering.
@@ -350,8 +363,8 @@ export function initFollowsView(root, ctx) {
 
     const duration = followDuration(row.followedAt, new Date());
 
+    // Empty until the user loads VODs.
     const vod = el('div', { className: 'follows-vod' });
-    renderVod(vod, { status: 'loading' });
 
     const info = el(
       'div',
@@ -496,14 +509,23 @@ export function initFollowsView(root, ctx) {
     { signal },
   );
 
-  // Background VOD loading.
+  // VOD loading, started by the user.
+
+  /** Channels whose latest VOD has been looked up. */
+  const vodsLoaded = new Set();
 
   async function loadVods() {
-    const targets = visibleChannels(rows, controls);
-    if (targets.length === 0) return;
+    // Every channel, starting with the ones on screen and then the rest of the filtered list.
+    const targets = [...new Set([...current.rows, ...visible, ...rows])].filter((row) => !vodsLoaded.has(row.id));
     let failed = 0;
+    for (const row of targets) {
+      const parts = rowEls.get(row.id);
+      if (parts) renderVod(parts.vod, { status: 'loading' });
+    }
     progressBox.hidden = false;
-    progressBox.classList.remove('is-done');
+    progress.hidden = false;
+    vodPrompt.hidden = true;
+    progressText.focus({ preventScroll: true });
     try {
       await runThrottled(
         targets,
@@ -526,6 +548,7 @@ export function initFollowsView(root, ctx) {
           onItem: (row, value, error) => {
             const state = mapVodResult(value, error);
             if (state.status === 'error') failed += 1;
+            else vodsLoaded.add(row.id);
             const parts = rowEls.get(row.id);
             if (parts) renderVod(parts.vod, state);
           },
@@ -533,17 +556,35 @@ export function initFollowsView(root, ctx) {
       );
     } catch (error) {
       if (isQuietStop(error, signal)) return;
+      progress.hidden = true;
       progressText.textContent = 'Loading VODs stopped.';
+      for (const row of targets) {
+        const cell = rowEls.get(row.id)?.vod;
+        if (cell?.classList.contains('is-loading')) {
+          cell.className = 'follows-vod';
+          cell.replaceChildren();
+        }
+      }
+      offerVodRetry();
       ctx.notify(`Could not finish loading VODs: ${error.message}`, { error: true });
       return;
     }
-    progressBox.classList.add('is-done');
     progress.hidden = true;
     progressText.textContent =
       failed === 0
         ? 'Latest VODs loaded.'
         : `Latest VODs loaded. ${failed} could not be loaded.`;
+    ctx.announce(progressText.textContent);
+    if (failed > 0) offerVodRetry();
   }
+
+  /** Brings the button back for the channels that did not load. */
+  function offerVodRetry() {
+    loadVodsButton.textContent = 'Try again';
+    vodPrompt.hidden = false;
+  }
+
+  loadVodsButton.addEventListener('click', loadVods);
 
   // Initial load.
 
@@ -570,8 +611,8 @@ export function initFollowsView(root, ctx) {
     body.hidden = false;
     // A saved selection can hold channels unfollowed since the last visit.
     ctx.selection.keepOnly(rows.map((row) => row.id));
+    vodPrompt.hidden = rows.length === 0;
     render();
-    loadVods();
   }
 
   start();

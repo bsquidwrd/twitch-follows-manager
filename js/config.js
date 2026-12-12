@@ -5,8 +5,11 @@
 
 export const CLIENT_ID = 'dc7z1zwyfw2rjpaaswi5hls4kr5tzv';
 
-/** The only scope the app ever requests. */
+/** What a normal sign-in asks for. */
 export const SCOPES = ['user:read:follows'];
+
+/** Asked for only when the user turns on automatic unfollowing, or blocks or unblocks from History. */
+export const BLOCK_SCOPE = 'user:manage:blocked_users';
 
 export const AUTHORIZE_URL = 'https://id.twitch.tv/oauth2/authorize';
 export const TOKEN_URL = 'https://id.twitch.tv/oauth2/token';

@@ -205,6 +205,56 @@
   color: var(--accent);
 }
 
+/* Automatic unfollowing: the mode choice and what it does. */
+
+.queue-modes {
+  display: grid;
+  gap: 8px;
+}
+
+.queue-modes fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.queue-mode,
+.queue-keep {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.queue-mode input,
+.queue-keep input {
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.queue-keep {
+  font-size: 0.9rem;
+}
+
+.queue-auto-info {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.queue-auto-info ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
 /* History: heading and search, then one card per finished queue, or search results. */
 
 .history-header {
@@ -294,7 +344,7 @@
 }
 
 .history-channels {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
   gap: 8px;
 }
 
@@ -321,6 +371,11 @@
 .history-detail {
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+.history-block {
+  flex: none;
+  padding: 4px 10px;
 }
 
 .history-link {

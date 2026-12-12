@@ -36,7 +36,7 @@ export function createSelection({ storage, bus, userId, signal, onSaveFailed = (
     return raw?.version === SELECTION_VERSION && belongsTo(raw, userId) ? normalizeChannels(raw.channels) : [];
   }
 
-  /** False once the session is gone, so nothing is written back after "Clear all" emptied storage. */
+  /** False once the session is gone, so nothing is written back after "Sign out" emptied storage. */
   function hasSession() {
     return !signal.aborted && storage.keys().includes(KEYS.auth);
   }

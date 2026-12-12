@@ -226,23 +226,75 @@ main {
   border-color: var(--danger);
 }
 
-/* Left-aligned so the fixed "Back to top" button never covers the link. */
-.app-footer {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 var(--gap) var(--gap);
-}
-
 .app-header a,
-.app-footer a,
 .prose a {
   color: var(--accent);
 }
 
-.app-header a,
-.app-footer a {
+.app-header a {
   display: inline-block;
   padding: 8px 0;
+}
+
+/* Confirmation modal (js/dialog.js). */
+.dialog {
+  width: min(30rem, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 40%);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.dialog p {
+  margin: 12px 0 0;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+/* Left-aligned so the fixed "Back to top" button never covers the links. */
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 var(--gap) var(--gap);
+  font-size: 0.9rem;
+}
+
+.app-footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.app-footer a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.app-footer svg {
+  flex: none;
 }
 
 .app-header a:focus-visible,
@@ -289,13 +341,13 @@ main {
     padding: 12px;
   }
 
+  .app-footer {
+    padding: 0 12px 12px;
+  }
+
   .tab {
     flex: 1 1 auto;
     padding: 8px;
-  }
-
-  .app-footer {
-    padding: 0 12px 12px;
   }
 
   .view {
