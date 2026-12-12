@@ -23,7 +23,9 @@ Desktop browsers are the main target. The app also works on mobile, where the un
 
 ## Privacy
 
-- **No server.** The app is a static page on GitHub Pages. Your login token and follow list never leave your browser.
+The full policy is at [follows.bsquidwrd.dev/privacy.html](https://follows.bsquidwrd.dev/privacy.html).
+
+- **No server.** The app is a static page on GitHub Pages. Your browser sends your login token and API requests directly to Twitch, and nothing goes to the people who run Ink Sweep.
 - **No tracking.** No analytics, cookies, or third-party scripts, fonts, or CDNs. Everything is served from this repo. The only outside requests go to Twitch, for the API and for channel images.
 - **Read-only access.** The only permission requested is `user:read:follows`. The app cannot follow, unfollow, chat, or change anything on your account.
 - **Local storage only.** Your login, the channels you have selected, any unfinished queue, and queue history are saved in your browser so they survive restarts. "Clear all" removes everything the app has stored.
