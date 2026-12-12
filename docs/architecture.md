@@ -4,13 +4,13 @@ Ink Sweep is plain HTML, CSS, and ES modules with no build step and no dependenc
 
 ## Modules
 
-The app has three areas: the shell (sign-in, storage, API client, shared plumbing), the follow list view, and the unfollow queue view. The two views talk only through the shared event bus and never import each other.
+The app has three areas: the shell (sign-in, storage, API client, shared plumbing), the follow list view, and the unfollow queue view. The two views share the event bus and the selection, and never import each other.
 
 | File | Area | Purpose |
 | --- | --- | --- |
-| `index.html` | Shell | Page skeleton, CSP, mount points `#follows-view` and `#queue-view` |
+| `index.html` | Shell | Page skeleton, CSP, the tab bar, and the panels `#follows-view`, `#queue-view`, and `#history-view` |
 | `privacy.html` | Shell | Privacy policy. Static, with no scripts and its own stricter CSP. Update it and its date when the app changes what it stores or requests |
-| `css/base.css` | Shell | Shared tokens (colors, spacing), header, footer, buttons, notice banner, privacy page text |
+| `css/base.css` | Shell | Shared tokens (colors, spacing), header, tabs, footer, buttons, notice banner, privacy page text |
 | `js/app.js` | Shell | Entry point: sign-in flow, header, "Clear all", builds the `ViewContext` and calls both views |
 | `js/config.js` | Shell | Client ID, scope, Twitch URLs, redirect URI |
 | `js/auth.js` | Shell | PKCE sign-in, refresh, validate, revoke |
@@ -19,9 +19,11 @@ The app has three areas: the shell (sign-in, storage, API client, shared plumbin
 | `js/twitch-api.js` | Shell | Helix client: headers, 401 retry, rate limits, paging, `chunk()` |
 | `js/throttle.js` | Shell | `runThrottled()` background queue with progress |
 | `js/events.js` | Shell | Event names for the shared bus between views |
+| `js/selection.js` | Shell | The selected channels, shared by both views and saved in the browser |
+| `js/tabs.js` | Shell | Follows, Queue, and History tabs |
 | `js/time.js` | Shell | Abortable `sleep()` |
-| `js/views/follows.js`, `js/views/follows-*.js`, `css/follows.css` | Follow list | Follow list, filters, search, sort, selection, background VOD loading |
-| `js/views/queue.js`, `js/views/queue-*.js`, `css/queue.css` | Unfollow queue | Unfollow queue, follow re-check, history |
+| `js/views/follows.js`, `js/views/follows-*.js`, `css/follows.css` | Follow list | Follow list, filters, search, sort, checkboxes, background VOD loading |
+| `js/views/queue.js`, `js/views/queue-*.js`, `css/queue.css` | Unfollow queue | Selection review, unfollow queue, follow re-check, history |
 | `test/follows*.test.js` | Follow list | Tests for the follow list's pure logic |
 | `test/queue*.test.js` | Unfollow queue | Tests for the queue's pure logic |
 
@@ -30,11 +32,11 @@ The app has three areas: the shell (sign-in, storage, API client, shared plumbin
 `js/app.js` calls each view once after sign-in:
 
 ```js
-initFollowsView(document.getElementById('follows-view'), ctx); // Follow list
-initQueueView(document.getElementById('queue-view'), ctx);     // Unfollow queue
+initFollowsView(followsPanel, ctx);                                       // Follow list
+initQueueView({ queueRoot: queuePanel, historyRoot: historyPanel }, ctx); // Queue and History tabs
 ```
 
-Each view renders only inside its root element. `ctx` is a `ViewContext`:
+Each view renders only inside the panels it is given. `ctx` is a `ViewContext`:
 
 | Field | Type | Notes |
 | --- | --- | --- |
@@ -43,7 +45,10 @@ Each view renders only inside its root element. `ctx` is a `ViewContext`:
 | `bus` | `EventTarget` | Shared between the two views; names in `js/events.js` |
 | `signal` | `AbortSignal` | Aborts on "Clear all" or when the session ends (including "Clear all" in another tab). Pass it to API calls and `runThrottled`, and remove `window`/`document` listeners when it fires. Treat an abort rejection as a quiet stop, not an error |
 | `storage` | `AppStorage` | `get(key, fallback)`, `set(key, value)`, `remove(key)`; use `KEYS.*` |
+| `selection` | `Selection` | `channels()`, `ids()`, `add(channels)`, `remove(ids)`, `keepOnly(ids)`, `clear()`; see Cross-view events |
+| `tabs` | `{ show, setLabel }` | `show(TABS.queue, { focus: true })` opens a tab and focuses its heading |
 | `notify` | `(message, { error }) => void` | Shows the shared notice banner |
+| `announce` | `(message) => void` | Reads a message out to screen readers, whichever tab is open |
 
 ## Helix client
 
@@ -83,20 +88,25 @@ Defaults: 600 starts per minute and 4 at a time, which leaves room under Twitch'
 
 ## Cross-view events
 
-Defined in `js/events.js`. Channels passed between views use `{ id, login, displayName, profileImageUrl }`.
+Defined in `js/events.js`. Channels shared between views use `{ id, login, displayName, profileImageUrl }`.
 
 | Event | Direction | `detail` |
 | --- | --- | --- |
-| `EVENTS.queueStart` | Follow list to queue | `{ channels: Channel[] }` |
+| `EVENTS.selectionChanged` | Selection to both views | None; read `ctx.selection` |
 | `EVENTS.unfollowed` | Queue to follow list | `{ ids: string[] }` |
-| `EVENTS.queueActive` | Queue to follow list | `{ active: boolean }` |
 
-`queueActive` is sent only when the value changes, including at startup when a saved queue is resumed. The follow list collapses while a queue is active. The follow list view must be initialized first so it hears the startup event.
+The selection is not passed in events. It lives in `ctx.selection` (`js/selection.js`): the follow list adds and removes channels, the Queue tab lists them for review, and starting a queue or adding to one empties it. Both views re-read it on `selectionChanged`, so there is never a second copy to keep in step.
 
 ```js
-ctx.bus.dispatchEvent(new CustomEvent(EVENTS.queueStart, { detail: { channels } }));
-ctx.bus.addEventListener(EVENTS.queueStart, (e) => start(e.detail.channels), { signal: ctx.signal });
+ctx.selection.add([channel]);
+ctx.bus.addEventListener(EVENTS.selectionChanged, () => render(ctx.selection.channels()), { signal: ctx.signal });
 ```
+
+## Tabs
+
+`js/tabs.js` switches between the Follows, Queue, and History panels by setting `hidden`. Panels are never rebuilt on a switch, so search text, filters, and the current page stay as they were. The shell opens Follows after sign-in, and the queue view opens Queue instead when it resumes a saved queue. The queue view also sets the Queue tab's label.
+
+Live regions inside a hidden panel are never read out, so use `ctx.announce` for screen reader messages that can arrive while another tab is open.
 
 ## Storage
 
@@ -106,7 +116,8 @@ All keys are prefixed with `inksweep:` and listed in `KEYS` in `js/storage.js`. 
 | --- | --- | --- |
 | `KEYS.auth` | Shell | Access token, refresh token, expiry, user id, login |
 | `KEYS.pkce` | Shell | Verifier and state during the sign-in redirect |
+| `KEYS.selection` | Shell | Channels selected but not yet in a queue, tagged with the Twitch user id they belong to. Removed when nothing is selected |
 | `KEYS.queue` | Unfollow queue | In-progress unfollow queue, tagged with the Twitch user id it belongs to |
 | `KEYS.history` | Unfollow queue | Finished queues, each tagged with its Twitch user id. Only the signed-in account's queue and history are shown |
 
-The follow list is never cached; it reloads on every visit.
+The follow list is never cached; it reloads on every visit. Once it has loaded, saved selections the user no longer follows are dropped.

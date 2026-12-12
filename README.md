@@ -12,7 +12,8 @@ Early development. See Development below to run it locally.
 - See which channels are live right now, and filter the list to live or offline channels.
 - Search by username, sort by follow date, and choose how many channels to show per page.
 - See each channel's latest VOD with its date, or "No VODs" when there isn't one.
-- Select channels and work through them in an unfollow queue. The queue opens each channel in a new tab, then checks that the unfollow went through before marking it done.
+- Follows, the unfollow queue, and history each have their own tab. The Queue tab shows how far along you are from any tab.
+- Select channels, review them in the Queue tab, then work through them one at a time. The queue opens each channel in a new tab, then checks that the unfollow went through before marking it done.
 - Keep a history of past queues, and search it by display name or login to find and re-follow a channel later.
 - Clear all saved data with one button.
 
@@ -27,7 +28,7 @@ The full policy is at [follows.bsquidwrd.dev/privacy.html](https://follows.bsqui
 - **No server.** The app is a static page on GitHub Pages. Your browser sends your login token and API requests directly to Twitch, and nothing goes to the people who run Ink Sweep.
 - **No tracking.** No analytics, cookies, or third-party scripts, fonts, or CDNs. Everything is served from this repo. The only outside requests go to Twitch, for the API and for channel images.
 - **Read-only access.** The only permission requested is `user:read:follows`. The app cannot follow, unfollow, chat, or change anything on your account.
-- **Local storage only.** Your login, any unfinished queue, and queue history are saved in your browser so they survive restarts. "Clear all" removes everything the app has stored.
+- **Local storage only.** Your login, the channels you have selected, any unfinished queue, and queue history are saved in your browser so they survive restarts. "Clear all" removes everything the app has stored.
 - **Isolated domain.** The app runs on its own subdomain, so no other site shares its storage.
 
 ## Why unfollowing is manual

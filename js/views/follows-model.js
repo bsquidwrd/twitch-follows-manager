@@ -197,57 +197,6 @@ export function visibleSelectionState(selected, visible) {
 }
 
 /**
- * Selects every visible row, or clears the visible rows when all of them are already selected.
- * Selected rows on other pages or hidden by the current filter or search are left alone. Returns a new Set.
- *
- * @param {Set<string>} selected
- * @param {FollowRow[]} visible
- * @returns {Set<string>}
- */
-export function toggleSelectAllVisible(selected, visible) {
-  const next = new Set(selected);
-  if (visible.length > 0 && visibleSelectionState(selected, visible) === 'all') {
-    for (const row of visible) next.delete(row.id);
-  } else {
-    for (const row of visible) next.add(row.id);
-  }
-  return next;
-}
-
-/**
- * Drops the given ids from the rows and the selection.
- *
- * @param {FollowRow[]} rows
- * @param {Set<string>} selected
- * @param {Iterable<string>} ids
- * @returns {{ rows: FollowRow[], selected: Set<string> }}
- */
-export function removeChannels(rows, selected, ids) {
-  const drop = new Set(ids);
-  const nextSelected = new Set([...selected].filter((id) => !drop.has(id)));
-  return { rows: rows.filter((row) => !drop.has(row.id)), selected: nextSelected };
-}
-
-/**
- * The selected rows as queue channels ({ id, login, displayName, profileImageUrl }, the shape in
- * js/events.js), in the order given (pass the sorted list so the queue follows the screen).
- *
- * @param {FollowRow[]} rows
- * @param {Set<string>} selected
- * @returns {Array<{ id: string, login: string, displayName: string, profileImageUrl: string }>}
- */
-export function selectedQueueChannels(rows, selected) {
-  return rows
-    .filter((row) => selected.has(row.id))
-    .map(({ id, login, displayName, profileImageUrl }) => ({
-      id,
-      login,
-      displayName,
-      profileImageUrl,
-    }));
-}
-
-/**
  * Returns the URL if it is an https link on www.twitch.tv, otherwise an empty string, so data
  * from the API can never become a `javascript:` or off-site link.
  *

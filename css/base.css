@@ -59,6 +59,18 @@ img {
   display: none !important;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .app-header {
   display: flex;
   flex-wrap: wrap;
@@ -114,6 +126,40 @@ main {
 .signed-in {
   display: grid;
   gap: var(--gap);
+}
+
+.tabs {
+  display: flex;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  font: inherit;
+  padding: 8px 16px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  /* A long label wraps between words, never inside one. */
+  overflow-wrap: normal;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tab:focus-visible,
+.view:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .view {
@@ -241,6 +287,11 @@ main {
 
   main {
     padding: 12px;
+  }
+
+  .tab {
+    flex: 1 1 auto;
+    padding: 8px;
   }
 
   .app-footer {

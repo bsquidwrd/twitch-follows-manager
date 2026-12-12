@@ -27,8 +27,8 @@ import {
   parseQueue,
   parseQueueText,
   parseStoredQueue,
-  planStart,
   progress,
+  queueTabLabel,
   removeHistoryEntry,
   searchHistory,
 } from '../js/views/queue-model.js';
@@ -244,35 +244,11 @@ test('history survives a storage round trip', () => {
   assert.deepEqual(parseHistory(storage.get(KEYS.history)).entries, h);
 });
 
-// Replace-or-add choice (finding: Skip or End while the choice shows).
-
-test('planStart with no queue is a plain start for every mode', () => {
-  for (const mode of ['new', 'add', 'replace']) {
-    const plan = planStart(null, [ch(1), ch(2)], mode, { id: 'q2', now: NOW });
-    assert.equal(plan.queue.id, 'q2', mode);
-    assert.equal(plan.ended, null, mode);
-    assert.equal(plan.added, null, mode);
-    assert.equal(currentChannel(plan.queue).id, '1', mode);
-  }
-});
-
-test('planStart adds to or replaces an existing queue', () => {
-  const q = markSkipped(newQueue(2), '1');
-  const add = planStart(q, [ch(2), ch(3)], 'add', { id: 'q2', now: NOW });
-  assert.equal(add.queue.id, 'q1');
-  assert.equal(add.added, 1);
-  assert.equal(add.ended, null);
-  const replace = planStart(q, [ch(5)], 'replace', { id: 'q2', now: NOW });
-  assert.equal(replace.queue.id, 'q2');
-  assert.equal(replace.ended, q);
-});
-
-test('a queue finished by skipping its last channel leaves a pending start nothing to add to', () => {
-  // The view turns the pending choice into planStart(null, ..., mode) once the queue is gone.
-  const finished = markSkipped(markSkipped(newQueue(2), '1'), '2');
-  assert.equal(isFinished(finished), true);
-  const plan = planStart(null, [ch(9)], 'add', { id: 'q2', now: NOW });
-  assert.deepEqual(plan.queue.channels.map((c) => c.id), ['9']);
+test('queueTabLabel shows progress while a queue runs, otherwise the selected count', () => {
+  assert.equal(queueTabLabel(null, 0), 'Queue');
+  assert.equal(queueTabLabel(null, 5), 'Queue (5)');
+  assert.equal(queueTabLabel(newQueue(3), 0), 'Queue (1 of 3)');
+  assert.equal(queueTabLabel(markSkipped(newQueue(3), '1'), 4), 'Queue (2 of 3)');
 });
 
 // Follow check settling after the queue changed.

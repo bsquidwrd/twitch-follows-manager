@@ -3,15 +3,15 @@
  *
  * Loads Get Followed Channels (all pages), enriches with Get Users and Get Streams (100 ids per
  * call), renders one page of rows with filter / search / sort and selection, fetches each channel's latest
- * VOD in the background with runThrottled() and shows progress, and dispatches
- * EVENTS.queueStart with the selected channels. EVENTS.unfollowed drops rows. The list collapses
- * while a queue is active (EVENTS.queueActive), with a button to show it again.
+ * VOD in the background with runThrottled() and shows progress. Ticked channels go into
+ * ctx.selection, which the Queue tab reviews and starts. EVENTS.unfollowed drops rows.
  *
  * Pure logic lives in follows-model.js. This file only touches the DOM and the API.
  */
 
 import { AuthRequiredError } from '../auth.js';
 import { EVENTS } from '../events.js';
+import { TABS } from '../tabs.js';
 import { runThrottled } from '../throttle.js';
 import { chunk } from '../twitch-api.js';
 import {
@@ -23,11 +23,7 @@ import {
   mapVodResult,
   mergeChannels,
   paginate,
-  removeChannels,
   resizedImageUrl,
-  selectedQueueChannels,
-  sortChannels,
-  toggleSelectAllVisible,
   visibleChannels,
   visibleSelectionState,
 } from './follows-model.js';
@@ -141,8 +137,8 @@ export function initFollowsView(root, ctx) {
 
   /** @type {import('./follows-model.js').FollowRow[]} */
   let rows = [];
-  /** @type {Set<string>} */
-  let selected = new Set();
+  /** Ids in ctx.selection. */
+  let selected = ctx.selection.ids();
   // Channels reported unfollowed, kept so a load that was already in flight can't bring them back.
   const removedIds = new Set();
   const controls = { filter: FILTERS.all, query: '', sort: SORTS.newest, page: 1, pageSize: PAGE_SIZES[0] };
@@ -152,17 +148,9 @@ export function initFollowsView(root, ctx) {
   let visible = [];
   /** The page of `visible` on screen. */
   let current = paginate(visible, controls);
-  let loaded = false;
-  let queueActive = false;
-  // Only applies while a queue is active; without one the list always shows.
-  let collapsed = false;
 
   // Static structure.
   const heading = el('h2', { className: 'follows-heading', textContent: 'Followed channels' });
-  const toggleList = /** @type {HTMLButtonElement} */ (
-    el('button', { type: 'button', className: 'button', hidden: true })
-  );
-  const header = el('div', { className: 'follows-header' }, heading, toggleList);
   const status = el('p', { className: 'follows-status', textContent: 'Loading your follows...' });
 
   const searchId = 'follows-search';
@@ -249,11 +237,11 @@ export function initFollowsView(root, ctx) {
   const clearSelection = /** @type {HTMLButtonElement} */ (
     el('button', { type: 'button', className: 'button', textContent: 'Clear selection' })
   );
-  const startQueue = /** @type {HTMLButtonElement} */ (
+  const reviewQueue = /** @type {HTMLButtonElement} */ (
     el('button', {
       type: 'button',
       className: 'button button-primary',
-      textContent: 'Start unfollow queue',
+      textContent: 'Review queue',
     })
   );
   const selectionBar = el(
@@ -261,7 +249,7 @@ export function initFollowsView(root, ctx) {
     { className: 'follows-selection' },
     selectAllLabel,
     counts,
-    el('div', { className: 'follows-actions' }, clearSelection, startQueue),
+    el('div', { className: 'follows-actions' }, clearSelection, reviewQueue),
   );
 
   const progress = /** @type {HTMLProgressElement} */ (el('progress', { max: 1, value: 0 }));
@@ -289,15 +277,18 @@ export function initFollowsView(root, ctx) {
   );
 
   const body = el('div', { className: 'follows-body', hidden: true }, toolbar, selectionBar, progressBox, list, empty, pager);
-  root.replaceChildren(header, status, body);
+  root.replaceChildren(heading, status, body);
 
   // Rendering.
 
-  function renderCollapsed() {
-    const hide = queueActive && collapsed;
-    body.hidden = !loaded || hide;
-    toggleList.hidden = !loaded || !queueActive;
-    toggleList.textContent = hide ? 'Show channel list' : 'Hide channel list';
+  /** Matches the checkboxes on screen to the selection. */
+  function renderTicks() {
+    for (const row of current.rows) {
+      const parts = rowEls.get(row.id);
+      if (!parts) continue;
+      parts.checkbox.checked = selected.has(row.id);
+      parts.li.classList.toggle('is-selected', parts.checkbox.checked);
+    }
   }
 
   /**
@@ -335,10 +326,8 @@ export function initFollowsView(root, ctx) {
     );
     checkbox.setAttribute('aria-label', `Select ${row.displayName}`);
     checkbox.addEventListener('change', () => {
-      if (checkbox.checked) selected.add(row.id);
-      else selected.delete(row.id);
-      li.classList.toggle('is-selected', checkbox.checked);
-      updateSelectionUi();
+      if (checkbox.checked) ctx.selection.add([row]);
+      else ctx.selection.remove([row.id]);
     });
 
     const avatar = row.profileImageUrl
@@ -408,22 +397,15 @@ export function initFollowsView(root, ctx) {
     counts.textContent = `${text}.`;
 
     clearSelection.disabled = c.selected === 0;
-    startQueue.disabled = c.selected === 0;
+    reviewQueue.disabled = c.selected === 0;
   }
 
   function render() {
     visible = visibleChannels(rows, controls);
     current = paginate(visible, controls);
     controls.page = current.page;
-    const items = [];
-    for (const row of current.rows) {
-      const parts = rowEls.get(row.id);
-      if (!parts) continue;
-      parts.checkbox.checked = selected.has(row.id);
-      parts.li.classList.toggle('is-selected', parts.checkbox.checked);
-      items.push(parts.li);
-    }
-    list.replaceChildren(...items);
+    list.replaceChildren(...current.rows.map((row) => rowEls.get(row.id)?.li).filter(Boolean));
+    renderTicks();
 
     if (rows.length === 0) {
       empty.textContent = 'You are not following any channels.';
@@ -477,36 +459,22 @@ export function initFollowsView(root, ctx) {
     }
   });
   selectAll.addEventListener('change', () => {
-    selected = toggleSelectAllVisible(selected, current.rows);
-    render();
+    // Only this page; channels selected on other pages or hidden by filters are left alone.
+    if (visibleSelectionState(selected, current.rows) === 'all') {
+      ctx.selection.remove(current.rows.map((row) => row.id));
+    } else {
+      ctx.selection.add(current.rows);
+    }
   });
-  clearSelection.addEventListener('click', () => {
-    selected = new Set();
-    render();
-  });
-  startQueue.addEventListener('click', () => {
-    // Queue in the order of the current sort, so it matches what the user sees.
-    const channels = selectedQueueChannels(sortChannels(rows, controls.sort), selected);
-    if (channels.length === 0) return;
-    // Collapse before the queue view scrolls itself into view.
-    collapsed = true;
-    renderCollapsed();
-    ctx.bus.dispatchEvent(new CustomEvent(EVENTS.queueStart, { detail: { channels } }));
-    selected = new Set();
-    render();
-  });
-
-  toggleList.addEventListener('click', () => {
-    collapsed = !collapsed;
-    renderCollapsed();
-  });
+  clearSelection.addEventListener('click', () => ctx.selection.clear());
+  reviewQueue.addEventListener('click', () => ctx.tabs.show(TABS.queue, { focus: true }));
 
   ctx.bus.addEventListener(
-    EVENTS.queueActive,
-    (event) => {
-      queueActive = /** @type {CustomEvent<{ active: boolean }>} */ (event).detail.active;
-      collapsed = queueActive;
-      renderCollapsed();
+    EVENTS.selectionChanged,
+    () => {
+      selected = ctx.selection.ids();
+      renderTicks();
+      updateSelectionUi();
     },
     { signal },
   );
@@ -517,7 +485,8 @@ export function initFollowsView(root, ctx) {
       const ids = /** @type {CustomEvent<{ ids: string[] }>} */ (event).detail?.ids ?? [];
       if (ids.length === 0) return;
       for (const id of ids) removedIds.add(id);
-      ({ rows, selected } = removeChannels(rows, selected, ids));
+      rows = rows.filter((row) => !removedIds.has(row.id));
+      ctx.selection.remove(ids);
       for (const id of ids) {
         rowEls.get(id)?.li.remove();
         rowEls.delete(id);
@@ -598,8 +567,9 @@ export function initFollowsView(root, ctx) {
     rowEls.clear();
     for (const row of rows) buildRow(row);
     status.hidden = true;
-    loaded = true;
-    renderCollapsed();
+    body.hidden = false;
+    // A saved selection can hold channels unfollowed since the last visit.
+    ctx.selection.keepOnly(rows.map((row) => row.id));
     render();
     loadVods();
   }

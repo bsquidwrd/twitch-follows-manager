@@ -1,13 +1,5 @@
 /* Follow list styles (js/views/follows.js). */
 
-.follows-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px var(--gap);
-}
-
 .follows-heading {
   margin: 0;
   font-size: 1.15rem;

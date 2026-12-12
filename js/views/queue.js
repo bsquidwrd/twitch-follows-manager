@@ -2,28 +2,33 @@
  * Unfollow queue and history view (with css/queue.css and
  * js/views/queue-model.js, which holds the pure state logic).
  *
- * Flow: EVENTS.queueStart creates (or extends) a queue saved under KEYS.queue. For the current
+ * Flow: the Queue tab lists ctx.selection for review, and starting moves it into a queue saved under
+ * KEYS.queue. Channels selected while a queue runs are listed as not added yet. For the current
  * channel the user opens https://www.twitch.tv/<login> in a new tab (or the Twitch app on mobile)
  * and unfollows there. When this page becomes visible again, Get Followed Channels with user_id
  * and broadcaster_id says whether the follow is gone: if so the channel is marked done,
  * EVENTS.unfollowed fires, and the queue moves on. Finished or ended queues go to KEYS.history.
  *
- * @param {HTMLElement} root  The #queue-view section. Render only inside it.
+ * @param {{ queueRoot: HTMLElement, historyRoot: HTMLElement }} roots  The #queue-view and
+ *   #history-view tab panels. Render only inside them.
  * @param {import('../app.js').ViewContext} ctx
  */
 
 import { AuthRequiredError } from '../auth.js';
 import { EVENTS } from '../events.js';
 import { KEYS, PREFIX } from '../storage.js';
+import { TABS } from '../tabs.js';
 import {
   STATUS,
   OUTCOME,
+  addChannels,
   addHistoryEntry,
   belongsTo,
   buildHistoryEntry,
   channelUrl,
   confirmUnfollowed,
   createCheckGate,
+  createQueue,
   currentChannel,
   hasActivity,
   historyCounts,
@@ -33,12 +38,11 @@ import {
   markHistoryUnfollowed,
   markOpened,
   markSkipped,
-  normalizeChannels,
   parseHistory,
   parseQueueText,
   parseStoredQueue,
-  planStart,
   progress,
+  queueTabLabel,
   removeHistoryEntry,
   searchHistory,
 } from './queue-model.js';
@@ -110,27 +114,23 @@ function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export function initQueueView(root, ctx) {
+export function initQueueView({ queueRoot, historyRoot }, ctx) {
   const { signal } = ctx;
 
   /** @type {import('./queue-model.js').Queue | null} */
   let queue = null;
   /** @type {import('./queue-model.js').HistoryEntry[]} */
   let history = [];
-  /** Channels waiting on the replace / add choice. */
-  let pendingStart = null;
   /** In-memory state of the current channel's follow check. */
   let check = { channelId: null, state: 'idle', message: '' };
   const checks = createCheckGate({ minIntervalMs: AUTO_CHECK_MIN_INTERVAL_MS });
   let checkTimer = null;
-  let lastSummary = '';
+  /** How the last queue ended, shown until the next one starts. @type {{ text: string, saved: boolean } | null} */
+  let lastSummary = null;
   let saveWarned = false;
-  /** Last value sent with EVENTS.queueActive. */
-  let announcedActive = false;
   /** History entries (and their skipped lists) the user has expanded, kept across re-renders. */
   const openEntries = new Set();
 
-  const announcer = el('p', { className: 'queue-sr-only', role: 'status', 'aria-live': 'polite' });
   const queuePanel = el('section', { className: 'queue-panel', 'aria-labelledby': 'queue-heading' });
   const historyPanel = el('section', { className: 'queue-history', 'aria-labelledby': 'queue-history-heading' });
   // The search box lives outside the re-rendered part, so typing never loses focus or the caret.
@@ -163,15 +163,8 @@ export function initQueueView(root, ctx) {
     historyStatus,
     historyBody,
   );
-  root.replaceChildren(announcer, queuePanel, historyPanel);
-
-  function announce(message) {
-    // Clearing first makes screen readers repeat an identical message.
-    announcer.textContent = '';
-    setTimeout(() => {
-      if (!signal.aborted) announcer.textContent = message;
-    }, 50);
-  }
+  queueRoot.replaceChildren(queuePanel);
+  historyRoot.replaceChildren(historyPanel);
 
   function isQuietStop(error) {
     return signal.aborted || error instanceof AuthRequiredError || error?.name === 'AbortError';
@@ -277,9 +270,8 @@ export function initQueueView(root, ctx) {
     }
     queue = next;
     if (!queue) {
-      lastSummary = 'The queue was finished or ended in another tab. See history below.';
+      lastSummary = { text: 'The queue was finished or ended in another browser tab.', saved: true };
       check = { channelId: null, state: 'idle', message: '' };
-      if (startPending()) return;
     }
     syncCheckState();
     renderQueue();
@@ -357,63 +349,60 @@ export function initQueueView(root, ctx) {
       history = addHistoryEntry(history, buildHistoryEntry(finished, { now: new Date() }));
       saveHistory();
       openEntries.add(finished.id);
-      lastSummary = `${ended ? 'Queue ended' : 'Queue finished'}: ${plural(done, 'channel', 'channels')} unfollowed, ${
-        plural(skipped + pending, 'channel', 'channels')
-      } skipped. Saved to history below.`;
+      lastSummary = {
+        text: `${ended ? 'Queue ended' : 'Queue finished'}: ${plural(done, 'channel', 'channels')} unfollowed, ${
+          plural(skipped + pending, 'channel', 'channels')
+        } skipped.`,
+        saved: true,
+      };
     } else {
-      lastSummary = 'Queue ended. Nothing was unfollowed or skipped, so it was not saved to history.';
+      lastSummary = { text: 'Queue ended. Nothing was unfollowed or skipped, so it was not saved to history.', saved: false };
     }
     saveQueue();
     renderHistory();
-    // The queue finished while the replace-or-add choice was showing: there is nothing left to add
-    // to or replace, so the selected channels simply start a new queue.
-    if (startPending({ prefix: quiet ? '' : lastSummary })) return;
     renderQueue({ focusCurrent: !quiet });
-    if (!quiet) announce(lastSummary);
+    if (!quiet) ctx.announce(lastSummary.text);
   }
 
-  /** Starts the channels waiting on the replace-or-add choice, if any. */
-  function startPending({ prefix = '' } = {}) {
-    if (!pendingStart) return false;
-    const channels = pendingStart;
-    pendingStart = null;
-    startQueue(channels, 'new', { prefix });
-    return true;
+  function onStart() {
+    // Another tab may have started a queue; then the selection is offered as an addition to it.
+    syncQueueFromStorage();
+    const channels = ctx.selection.channels();
+    if (queue || channels.length === 0) return;
+    lastSummary = null;
+    setQueue(createQueue(channels, { id: newId(), now: new Date(), userId: ctx.user.id }));
+    ctx.selection.clear();
+    ctx.announce(`Queue started with ${plural(channels.length, 'channel', 'channels')}.`);
   }
 
-  function startQueue(channels, mode, { prefix = '' } = {}) {
-    const plan = planStart(queue, channels, mode, { id: newId(), now: new Date(), userId: ctx.user.id });
-    if (plan.added !== null) {
-      announce(
-        plan.added === 0 ? 'Those channels are already in the queue.' : `Added ${plural(plan.added, 'channel', 'channels')} to the queue.`,
-      );
-      setQueue(plan.queue, { focusCurrent: false });
-      return;
-    }
-    if (plan.ended) {
-      finishQueue({ quiet: true, ended: true });
-    }
-    lastSummary = '';
-    setQueue(plan.queue);
-    const { total } = progress(plan.queue);
-    announce(`${prefix ? `${prefix} ` : ''}Queue started with ${plural(total, 'channel', 'channels')}.`);
+  function onAdd() {
+    // Another tab may have finished the queue; then the selection is offered as a new one.
+    syncQueueFromStorage();
+    if (!queue) return;
+    const { queue: next, added } = addChannels(queue, ctx.selection.channels());
+    setQueue(next, { focusCurrent: false });
+    ctx.selection.clear();
+    queuePanel.querySelector('#queue-heading')?.focus();
+    ctx.announce(
+      added === 0 ? 'Those channels are already in the queue.' : `Added ${plural(added, 'channel', 'channels')} to the queue.`,
+    );
   }
 
-  function onQueueStart(event) {
-    const channels = normalizeChannels(event.detail?.channels);
-    if (channels.length === 0) {
-      ctx.notify('No channels were selected for the unfollow queue.', { error: true });
-      return;
-    }
-    if (queue) {
-      pendingStart = channels;
-      renderQueue();
-      queuePanel.querySelector('.queue-choice-heading')?.focus();
-    } else {
-      startQueue(channels, 'new');
-      queuePanel.querySelector('.queue-open')?.focus({ preventScroll: true });
-    }
-    queuePanel.scrollIntoView({ block: 'start' });
+  function onRemove(channel) {
+    const channels = ctx.selection.channels();
+    const index = channels.findIndex((ch) => ch.id === channel.id);
+    const neighbor = channels[index + 1] ?? channels[index - 1];
+    ctx.selection.remove([channel.id]);
+    // The button is gone, so move focus to the next one in the list.
+    const next = neighbor && queuePanel.querySelector(`[data-focus-key="${CSS.escape(`remove-${neighbor.id}`)}"]`);
+    (next ?? queuePanel.querySelector('#queue-heading'))?.focus();
+    ctx.announce(`Removed ${channel.displayName}. ${ctx.selection.channels().length} selected.`);
+  }
+
+  function onClearSelection() {
+    ctx.selection.clear();
+    queuePanel.querySelector('#queue-heading')?.focus();
+    ctx.announce('Selection cleared.');
   }
 
   // Follow checks.
@@ -448,7 +437,7 @@ export function initQueueView(root, ctx) {
     if (followed) {
       if (isCurrent(queue, channel.id)) {
         check = { channelId: channel.id, state: 'followed', message: '' };
-        announce(`You still follow ${channel.displayName}.`);
+        ctx.announce(`You still follow ${channel.displayName}.`);
         renderQueue();
       }
       return;
@@ -463,12 +452,12 @@ export function initQueueView(root, ctx) {
       // When this was the last channel the finish summary is announced instead.
       if (upcoming) {
         const stats = progress(next);
-        announce(`Unfollowed ${channel.displayName}. Next: ${upcoming.displayName}, ${stats.position} of ${stats.total}.`);
+        ctx.announce(`Unfollowed ${channel.displayName}. Next: ${upcoming.displayName}, ${stats.position} of ${stats.total}.`);
       }
       setQueue(next);
     } else if (outcome === 'upgraded') {
       // Skipped while the check ran, but the unfollow went through: record it as unfollowed.
-      announce(`${channel.displayName} was unfollowed, so it is marked as unfollowed instead of skipped.`);
+      ctx.announce(`${channel.displayName} was unfollowed, so it is marked as unfollowed instead of skipped.`);
       setQueue(next, { focusCurrent: false });
     }
     if (replaced) {
@@ -500,7 +489,6 @@ export function initQueueView(root, ctx) {
   // Actions.
 
   function onOpen(channel) {
-    lastSummary = '';
     if (!queue) return;
     check = { channelId: channel.id, state: 'opened', message: '' };
     const next = markOpened(queue, channel.id);
@@ -515,7 +503,7 @@ export function initQueueView(root, ctx) {
     const next = markSkipped(queue, channel.id);
     const upcoming = currentChannel(next);
     // When this was the last channel the finish summary is announced instead.
-    if (upcoming) announce(`Skipped ${channel.displayName}. Next: ${upcoming.displayName}.`);
+    if (upcoming) ctx.announce(`Skipped ${channel.displayName}. Next: ${upcoming.displayName}.`);
     setQueue(next);
   }
 
@@ -535,7 +523,7 @@ export function initQueueView(root, ctx) {
     openEntries.delete(entry.id);
     saveHistory();
     renderHistory();
-    announce('History entry deleted.');
+    ctx.announce('History entry deleted.');
     historyPanel.querySelector('h2')?.focus();
   }
 
@@ -545,7 +533,7 @@ export function initQueueView(root, ctx) {
   function preservingFocus(panel, build, { focusSelector } = {}) {
     const active = document.activeElement;
     const key = active instanceof HTMLElement && panel.contains(active) ? active.dataset.focusKey : undefined;
-    const hadFocus = active === document.body || active === null || root.contains(active);
+    const hadFocus = active === document.body || active === null || queueRoot.contains(active);
     panel.replaceChildren(...build());
     if (focusSelector && hadFocus) {
       panel.querySelector(focusSelector)?.focus();
@@ -556,12 +544,7 @@ export function initQueueView(root, ctx) {
 
   function renderQueue({ focusCurrent = false } = {}) {
     if (signal.aborted) return;
-    // Before rendering, so the follow list has collapsed or expanded by the time focus scrolls.
-    const active = queue !== null;
-    if (active !== announcedActive) {
-      announcedActive = active;
-      ctx.bus.dispatchEvent(new CustomEvent(EVENTS.queueActive, { detail: { active } }));
-    }
+    ctx.tabs.setLabel(TABS.queue, queueTabLabel(queue, ctx.selection.channels().length));
     preservingFocus(queuePanel, buildQueue, {
       focusSelector: focusCurrent ? (queue ? '.queue-open' : '#queue-heading') : undefined,
     });
@@ -571,14 +554,17 @@ export function initQueueView(root, ctx) {
     const heading = el('h2', { id: 'queue-heading', className: 'queue-heading', tabindex: '-1', text: 'Unfollow queue' });
     const parts = [heading];
 
-    if (pendingStart) {
-      parts.push(buildChoice());
-    }
+    const selected = ctx.selection.channels();
 
     if (!queue) {
-      parts.push(
-        el('p', { className: 'placeholder', text: lastSummary || 'Select channels in the list and start a queue to work through unfollowing them one at a time.' }),
-      );
+      if (lastSummary) parts.push(buildSummary(lastSummary));
+      if (selected.length > 0) {
+        parts.push(buildSelection(selected));
+      } else if (!lastSummary) {
+        parts.push(
+          el('p', { className: 'placeholder', text: 'No channels selected. Select channels in the Follows tab, then review them here and start a queue to unfollow them one at a time.' }),
+        );
+      }
       return parts;
     }
 
@@ -597,42 +583,71 @@ export function initQueueView(root, ctx) {
         text: `${stats.done} unfollowed, ${stats.skipped} skipped, ${stats.pending} left`,
       }),
     );
-    // While the replace-or-add choice shows, the channel controls are hidden so the queue cannot
-    // be skipped or ended underneath the choice.
-    if (channel && !pendingStart) parts.push(buildCurrent(channel));
+    if (channel) parts.push(buildCurrent(channel));
+    if (selected.length > 0) parts.push(buildSelection(selected));
     parts.push(buildList());
     return parts;
   }
 
-  function buildChoice() {
-    const count = pendingStart.length;
-    const left = queue ? progress(queue).pending : 0;
-    const box = el(
+  /** Selected channels that are not in a queue yet, to review before starting or adding them. */
+  function buildSelection(channels) {
+    const queued = new Set(queue?.channels.map((ch) => ch.id));
+    const go = el('button', {
+      type: 'button',
+      className: 'button button-primary',
+      dataset: { focusKey: 'selection-go' },
+      text: queue ? 'Add to queue' : 'Start queue',
+    });
+    go.addEventListener('click', queue ? onAdd : onStart);
+    const clear = el('button', { type: 'button', className: 'button', dataset: { focusKey: 'selection-clear' }, text: 'Clear selection' });
+    clear.addEventListener('click', onClearSelection);
+
+    const list = el('ul', { className: 'queue-list', 'aria-label': 'Selected channels' });
+    for (const ch of channels) {
+      const remove = el('button', {
+        type: 'button',
+        className: 'button',
+        dataset: { focusKey: `remove-${ch.id}` },
+        'aria-label': `Remove ${ch.displayName}`,
+        text: 'Remove',
+      });
+      remove.addEventListener('click', () => onRemove(ch));
+      list.append(
+        el(
+          'li',
+          { className: 'queue-item' },
+          avatar(ch.profileImageUrl, 32),
+          el('span', { className: 'queue-item-name', text: ch.displayName }),
+          queued.has(ch.id) ? el('span', { className: 'queue-badge', text: 'Already in queue' }) : null,
+          remove,
+        ),
+      );
+    }
+
+    const count = plural(channels.length, 'channel', 'channels');
+    return el(
       'div',
-      { className: 'queue-choice', role: 'group', 'aria-labelledby': 'queue-choice-heading' },
-      el('h3', { id: 'queue-choice-heading', className: 'queue-choice-heading', tabindex: '-1', text: 'A queue is already in progress' }),
+      { className: 'queue-selection' },
+      queue ? el('h3', { className: 'queue-subheading', text: 'Not added yet' }) : null,
       el('p', {
-        text: `It has ${plural(left, 'channel', 'channels')} left. Add the ${plural(count, 'selected channel', 'selected channels')} to it, or replace it? Replacing saves the current queue to history.`,
+        text: queue
+          ? `You selected ${count} while this queue was running.`
+          : `${count} selected. Remove any you want to keep following, then start the queue.`,
       }),
+      el('div', { className: 'queue-actions' }, go, clear),
+      list,
     );
-    const add = el('button', { type: 'button', className: 'button button-primary', dataset: { focusKey: 'choice-add' }, text: 'Add to queue' });
-    const replace = el('button', { type: 'button', className: 'button', dataset: { focusKey: 'choice-replace' }, text: 'Replace queue' });
-    const cancel = el('button', { type: 'button', className: 'button', dataset: { focusKey: 'choice-cancel' }, text: 'Cancel' });
-    const choose = (mode) => {
-      const channels = pendingStart;
-      pendingStart = null;
-      if (mode === 'cancel') {
-        renderQueue({ focusCurrent: true });
-        return;
-      }
-      startQueue(channels, mode);
-      (queuePanel.querySelector('.queue-open') ?? queuePanel.querySelector('#queue-heading'))?.focus();
-    };
-    add.addEventListener('click', () => choose('add'));
-    replace.addEventListener('click', () => choose('replace'));
-    cancel.addEventListener('click', () => choose('cancel'));
-    box.append(el('div', { className: 'queue-actions' }, add, replace, cancel));
-    return box;
+  }
+
+  /** What happened to the last queue, with a link to History when it may have been saved there. */
+  function buildSummary({ text, saved }) {
+    const summary = el('p', { className: 'queue-summary', text });
+    if (saved) {
+      const link = el('button', { type: 'button', className: 'queue-text-link', dataset: { focusKey: 'history' }, text: 'See it in History' });
+      link.addEventListener('click', () => ctx.tabs.show(TABS.history, { focus: true }));
+      summary.append(' ', link);
+    }
+    return summary;
   }
 
   function checkMessage(channel) {
@@ -865,8 +880,10 @@ export function initQueueView(root, ctx) {
   syncCheckState();
   renderQueue();
   renderHistory();
+  // For example after coming back from the Twitch app on mobile, which often reloads the page.
+  if (queue) ctx.tabs.show(TABS.queue);
 
-  ctx.bus.addEventListener(EVENTS.queueStart, onQueueStart, { signal });
+  ctx.bus.addEventListener(EVENTS.selectionChanged, () => renderQueue(), { signal });
   historySearch.addEventListener('input', renderHistory);
   document.addEventListener('visibilitychange', scheduleAutoCheck, { signal });
   window.addEventListener('focus', scheduleAutoCheck, { signal });

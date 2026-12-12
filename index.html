@@ -25,6 +25,9 @@
 
   <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
 
+  <!-- Screen reader announcements. Outside the tabs, because hidden panels are never read out. -->
+  <p class="sr-only" id="announcer" role="status" aria-live="polite"></p>
+
   <main id="main">
     <section class="signed-out" id="signed-out" hidden>
       <p>Review the Twitch channels you follow and work through unfollowing the ones you no longer watch. Everything runs in your browser; the only permission requested is read-only access to your follows.</p>
@@ -34,10 +37,17 @@
     <p class="loading" id="loading">Loading&hellip;</p>
 
     <div class="signed-in" id="signed-in" hidden>
+      <!-- Switching and keyboard support: js/tabs.js. -->
+      <div class="tabs" id="tabs" role="tablist" aria-label="Sections">
+        <button type="button" class="tab" id="tab-follows" role="tab" data-tab="follows" aria-controls="follows-view" aria-selected="true">Follows</button>
+        <button type="button" class="tab" id="tab-queue" role="tab" data-tab="queue" aria-controls="queue-view" aria-selected="false" tabindex="-1">Queue</button>
+        <button type="button" class="tab" id="tab-history" role="tab" data-tab="history" aria-controls="history-view" aria-selected="false" tabindex="-1">History</button>
+      </div>
       <!-- Follow list (js/views/follows.js). -->
-      <section class="view" id="follows-view" aria-label="Followed channels"></section>
+      <div class="view" id="follows-view" role="tabpanel" aria-labelledby="tab-follows" tabindex="0"></div>
       <!-- Unfollow queue and history (js/views/queue.js). -->
-      <section class="view" id="queue-view" aria-label="Unfollow queue and history"></section>
+      <div class="view" id="queue-view" role="tabpanel" aria-labelledby="tab-queue" tabindex="0" hidden></div>
+      <div class="view" id="history-view" role="tabpanel" aria-labelledby="tab-history" tabindex="0" hidden></div>
     </div>
   </main>
 

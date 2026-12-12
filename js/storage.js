@@ -7,10 +7,11 @@
  * without it, so reads fall back to a default and writes report failure by returning false.
  *
  * Key ownership (add new keys here so "Clear all" and reviewers can see them in one place):
- *   KEYS.auth     foundation (js/auth.js): tokens and user id
- *   KEYS.pkce     foundation (js/auth.js): verifier and state during the sign-in redirect
- *   KEYS.queue    js/views/queue.js: the in-progress unfollow queue
- *   KEYS.history  js/views/queue.js: finished queues
+ *   KEYS.auth       foundation (js/auth.js): tokens and user id
+ *   KEYS.pkce       foundation (js/auth.js): verifier and state during the sign-in redirect
+ *   KEYS.selection  js/selection.js: channels selected but not yet in a queue
+ *   KEYS.queue      js/views/queue.js: the in-progress unfollow queue
+ *   KEYS.history    js/views/queue.js: finished queues
  */
 
 export const PREFIX = 'inksweep:';
@@ -18,6 +19,7 @@ export const PREFIX = 'inksweep:';
 export const KEYS = Object.freeze({
   auth: 'auth',
   pkce: 'pkce',
+  selection: 'selection',
   queue: 'queue',
   history: 'history',
 });
