@@ -33,6 +33,8 @@ import { initQueueView } from './views/queue.js';
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 
 const els = {
+  brand: $('brand'),
+  toTop: /** @type {HTMLButtonElement} */ ($('to-top')),
   account: $('account'),
   accountAvatar: /** @type {HTMLImageElement} */ ($('account-avatar')),
   accountName: $('account-name'),
@@ -247,7 +249,22 @@ async function onRetry() {
   await startSignedIn();
 }
 
+/** Shows "Back to top" once the page is scrolled by more than one window height. */
+function updateToTop() {
+  els.toTop.hidden = window.scrollY <= window.innerHeight;
+}
+
+function onToTop() {
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // The button hides itself at the top, so move keyboard focus somewhere that stays.
+  els.brand.focus({ preventScroll: true });
+  window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+}
+
 async function main() {
+  els.toTop.addEventListener('click', onToTop);
+  window.addEventListener('scroll', updateToTop, { passive: true });
+  window.addEventListener('resize', updateToTop);
   els.signIn.addEventListener('click', onSignIn);
   els.clearAll.addEventListener('click', onClearAll);
   els.retry.addEventListener('click', onRetry);
