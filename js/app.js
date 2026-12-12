@@ -3,16 +3,18 @@
  *
  * Startup: finish a sign-in redirect if present, validate the session (hourly after, and when
  * the tab becomes visible if an hour has passed, since background timers drift), load the
- * signed-in user, show the header, then call each view's init function with a ViewContext.
+ * signed-in user, show the header and tabs, then call each view's init function with a ViewContext.
  * "Clear all", the session ending, or "Clear all" in another tab aborts ctx.signal so views stop
  * background work. If the user cannot be loaded, the header still shows "Clear all" and a Retry
  * button.
  */
 
 import { CLIENT_ID, VALIDATE_INTERVAL_MS } from './config.js';
-import { storage } from './storage.js';
+import { KEYS, PREFIX, storage } from './storage.js';
 import { AuthRequiredError, createAuth } from './auth.js';
 import { createHelixClient } from './twitch-api.js';
+import { createSelection } from './selection.js';
+import { TABS, createTabs } from './tabs.js';
 import { initFollowsView } from './views/follows.js';
 import { initQueueView } from './views/queue.js';
 
@@ -27,7 +29,10 @@ import { initQueueView } from './views/queue.js';
  * @property {AbortSignal} signal  Aborts on "Clear all" or when the session ends. Pass it to api calls and
  *   runThrottled, and remove any window/document listeners when it fires.
  * @property {import('./storage.js').AppStorage} storage  Namespaced storage; keys in KEYS.
+ * @property {import('./selection.js').Selection} selection  Selected channels, shared by both views.
+ * @property {ReturnType<typeof createTabs>} tabs  Switches tabs and sets their labels; names in TABS.
  * @property {(message: string, options?: { error?: boolean }) => void} notify  Shows a banner.
+ * @property {(message: string) => void} announce  Reads a message out to screen readers, from any tab.
  */
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -47,7 +52,11 @@ const els = {
   signedIn: $('signed-in'),
   followsView: $('follows-view'),
   queueView: $('queue-view'),
+  historyView: $('history-view'),
+  announcer: $('announcer'),
 };
+
+const tabs = createTabs($('tabs'));
 
 /** @type {AbortController | null} */
 let appSession = null;
@@ -68,6 +77,14 @@ function notify(message, { error = false } = {}) {
   els.notice.hidden = !message;
 }
 
+function announce(message) {
+  // Clearing first makes screen readers repeat an identical message.
+  els.announcer.textContent = '';
+  setTimeout(() => {
+    if (appSession !== null) els.announcer.textContent = message;
+  }, 50);
+}
+
 function endAppSession() {
   if (validateTimer !== null) {
     clearInterval(validateTimer);
@@ -77,6 +94,8 @@ function endAppSession() {
   appSession = null;
   els.followsView.replaceChildren();
   els.queueView.replaceChildren();
+  els.historyView.replaceChildren();
+  els.announcer.textContent = '';
 }
 
 function showSignedOut(message = '', { error = false } = {}) {
@@ -104,6 +123,7 @@ function showSignedIn(user) {
     els.accountAvatar.hidden = true;
   }
   els.account.hidden = false;
+  tabs.show(TABS.follows);
   els.signedIn.hidden = false;
 }
 
@@ -188,17 +208,24 @@ async function startSignedIn() {
   startValidationTimer();
   showSignedIn(user);
 
-  /** @type {ViewContext} */
-  const ctx = {
-    api,
-    user,
-    bus: new EventTarget(),
-    signal: appSession.signal,
+  const { signal } = appSession;
+  const bus = new EventTarget();
+  const selection = createSelection({
     storage,
-    notify,
-  };
+    bus,
+    userId: user.id,
+    signal,
+    onSaveFailed: () =>
+      notify('Could not save to this browser\'s storage. Your selection will be lost if you reload the page.', { error: true }),
+  });
+  // Another tab may change the selection, and a suspended tab can miss the storage event.
+  window.addEventListener('storage', (event) => event.key === PREFIX + KEYS.selection && selection.sync(), { signal });
+  document.addEventListener('visibilitychange', () => selection.sync(), { signal });
+
+  /** @type {ViewContext} */
+  const ctx = { api, user, bus, signal, storage, selection, tabs, notify, announce };
   initFollowsView(els.followsView, ctx);
-  initQueueView(els.queueView, ctx);
+  initQueueView({ queueRoot: els.queueView, historyRoot: els.historyView }, ctx);
 }
 
 async function onSignIn() {
@@ -213,7 +240,7 @@ async function onSignIn() {
 
 async function onClearAll() {
   const ok = window.confirm(
-    'Clear all? This signs you out, revokes Ink Sweep\'s access with Twitch, and deletes any saved queue and history.',
+    'Clear all? This signs you out, revokes Ink Sweep\'s access with Twitch, and deletes your saved selection, queue, and history.',
   );
   if (!ok) {
     return;

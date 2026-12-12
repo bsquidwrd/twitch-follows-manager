@@ -11,11 +11,8 @@ import {
   mapVodResult,
   mergeChannels,
   paginate,
-  removeChannels,
   resizedImageUrl,
-  selectedQueueChannels,
   sortChannels,
-  toggleSelectAllVisible,
   visibleChannels,
   visibleSelectionState,
 } from '../js/views/follows-model.js';
@@ -120,32 +117,6 @@ test('visibleChannels filters then sorts', () => {
   assert.deepEqual(visible.map((r) => r.id), ['3', '1', '4']);
 });
 
-test('toggleSelectAllVisible selects only visible rows and keeps hidden selections', () => {
-  const all = rows();
-  const visible = filterChannels(all, { filter: FILTERS.offline });
-  const start = new Set(['2']);
-  const next = toggleSelectAllVisible(start, visible);
-  assert.deepEqual([...next].sort(), ['1', '2', '3', '4']);
-  assert.deepEqual([...start], ['2'], 'input set is not mutated');
-});
-
-test('toggleSelectAllVisible clears visible rows when all are selected', () => {
-  const visible = filterChannels(rows(), { filter: FILTERS.offline });
-  const next = toggleSelectAllVisible(new Set(['1', '2', '3', '4']), visible);
-  assert.deepEqual([...next], ['2']);
-});
-
-test('toggleSelectAllVisible selects the rest when only some are selected', () => {
-  const visible = filterChannels(rows(), { filter: FILTERS.offline });
-  const next = toggleSelectAllVisible(new Set(['1']), visible);
-  assert.deepEqual([...next].sort(), ['1', '3', '4']);
-});
-
-test('toggleSelectAllVisible with nothing visible changes nothing', () => {
-  const next = toggleSelectAllVisible(new Set(['1']), []);
-  assert.deepEqual([...next], ['1']);
-});
-
 test('visibleSelectionState reports all, some, or none', () => {
   const visible = filterChannels(rows(), { filter: FILTERS.offline });
   assert.equal(visibleSelectionState(new Set(), visible), 'none');
@@ -153,21 +124,6 @@ test('visibleSelectionState reports all, some, or none', () => {
   assert.equal(visibleSelectionState(new Set(['1']), visible), 'some');
   assert.equal(visibleSelectionState(new Set(['1', '3', '4']), visible), 'all');
   assert.equal(visibleSelectionState(new Set(), []), 'none');
-});
-
-test('removeChannels drops rows and selection entries', () => {
-  const { rows: left, selected } = removeChannels(rows(), new Set(['1', '2']), ['2', '3']);
-  assert.deepEqual(left.map((r) => r.id), ['1', '4']);
-  assert.deepEqual([...selected], ['1']);
-});
-
-test('selectedQueueChannels returns the cross-view channel shape in the given order', () => {
-  const sorted = sortChannels(rows(), SORTS.newest);
-  const channels = selectedQueueChannels(sorted, new Set(['1', '2']));
-  assert.deepEqual(channels, [
-    { id: '2', login: 'bravo', displayName: 'BravoTV', profileImageUrl: 'https://static-cdn.jtvnw.net/b.png' },
-    { id: '1', login: 'alpha', displayName: 'Alpha', profileImageUrl: users[0].profile_image_url },
-  ]);
 });
 
 test('countSummary counts shown, live, selected, and selected-but-hidden', () => {

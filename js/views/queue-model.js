@@ -250,23 +250,18 @@ export function isCurrent(queue, channelId) {
 }
 
 /**
- * Works out what starting a queue does. 'add' and 'replace' only differ while a queue exists; with
- * no queue (for example it finished while the replace-or-add choice was showing) both are a plain
- * start.
+ * The Queue tab's label: where a running queue is, or how many channels are selected for the next one.
  *
  * @param {Queue | null} queue
- * @param {any[]} channels
- * @param {'new' | 'add' | 'replace'} mode
- * @param {{ id: string, now: Date, userId?: string | null }} options
- * @returns {{ queue: Queue, ended: Queue | null, added: number | null }}  `ended` is the queue
- *   being replaced, to move to history. `added` is set when channels were added to `queue`.
+ * @param {number} selectedCount
+ * @returns {string}
  */
-export function planStart(queue, channels, mode, { id, now, userId = null }) {
-  if (queue && mode === 'add') {
-    const { queue: next, added } = addChannels(queue, channels);
-    return { queue: next, ended: null, added };
+export function queueTabLabel(queue, selectedCount) {
+  if (queue) {
+    const { position, total } = progress(queue);
+    return `Queue (${position} of ${total})`;
   }
-  return { queue: createQueue(channels, { id, now, userId }), ended: queue ?? null, added: null };
+  return selectedCount > 0 ? `Queue (${selectedCount})` : 'Queue';
 }
 
 /**
