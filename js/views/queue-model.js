@@ -559,3 +559,32 @@ export function historyCounts(entry) {
   }
   return { unfollowed, skipped: entry.channels.length - unfollowed };
 }
+
+/**
+ * Finds channels across every queue in history. A channel that went through several queues is
+ * returned once, as its most recent record, so the outcome and login are the latest known. Older
+ * records still count for matching, so a renamed channel can be found under its old name.
+ *
+ * @param {HistoryEntry[]} entries
+ * @param {string} query  Matched against display name and login, ignoring case and outer spaces.
+ * @returns {Array<HistoryChannel & { finishedAt: string }>}  Newest first; empty for a blank query.
+ */
+export function searchHistory(entries, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return [];
+  }
+  const latest = new Map();
+  const matched = new Set();
+  for (const entry of sortHistory(entries)) {
+    for (const ch of entry.channels) {
+      if (!latest.has(ch.id)) {
+        latest.set(ch.id, { ...ch, finishedAt: entry.finishedAt });
+      }
+      if (ch.displayName.toLowerCase().includes(q) || ch.login.toLowerCase().includes(q)) {
+        matched.add(ch.id);
+      }
+    }
+  }
+  return [...latest.values()].filter((ch) => matched.has(ch.id));
+}

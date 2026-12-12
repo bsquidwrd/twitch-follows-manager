@@ -13,7 +13,7 @@ Early development. See Development below to run it locally.
 - Search by username, sort by follow date, and choose how many channels to show per page.
 - See each channel's latest VOD with its date, or "No VODs" when there isn't one.
 - Select channels and work through them in an unfollow queue. The queue opens each channel in a new tab, then checks that the unfollow went through before marking it done.
-- Keep a history of past queues, so a channel can be found and re-followed later.
+- Keep a history of past queues, and search it by display name or login to find and re-follow a channel later.
 - Clear all saved data with one button.
 
 ## Supported devices

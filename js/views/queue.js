@@ -40,12 +40,17 @@ import {
   planStart,
   progress,
   removeHistoryEntry,
+  searchHistory,
 } from './queue-model.js';
 
 /** Wait this long after the page becomes visible before checking, so focus flapping settles. */
 const CHECK_DEBOUNCE_MS = 600;
 /** Automatic checks closer together than this are skipped; the Re-check button ignores it. */
 const AUTO_CHECK_MIN_INTERVAL_MS = 3000;
+/** Most history search results shown at once; a longer list asks for a narrower search. */
+const SEARCH_LIMIT = 60;
+/** Channel names shown on a collapsed history entry. */
+const PREVIEW_NAMES = 4;
 
 const STATUS_LABEL = {
   [STATUS.pending]: 'Pending',
@@ -59,6 +64,7 @@ const OUTCOME_LABEL = {
 };
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 /**
  * Small element builder: el('p', { className: 'x', text: 'hi' }, child1, child2).
@@ -121,12 +127,42 @@ export function initQueueView(root, ctx) {
   let saveWarned = false;
   /** Last value sent with EVENTS.queueActive. */
   let announcedActive = false;
-  /** History entries the user has expanded, kept across re-renders. */
+  /** History entries (and their skipped lists) the user has expanded, kept across re-renders. */
   const openEntries = new Set();
 
   const announcer = el('p', { className: 'queue-sr-only', role: 'status', 'aria-live': 'polite' });
   const queuePanel = el('section', { className: 'queue-panel', 'aria-labelledby': 'queue-heading' });
   const historyPanel = el('section', { className: 'queue-history', 'aria-labelledby': 'queue-history-heading' });
+  // The search box lives outside the re-rendered part, so typing never loses focus or the caret.
+  const historySearch = /** @type {HTMLInputElement} */ (
+    el('input', {
+      type: 'search',
+      id: 'history-search',
+      className: 'history-input',
+      placeholder: 'Display name or login',
+      autocomplete: 'off',
+      autocapitalize: 'none',
+      spellcheck: 'false',
+    })
+  );
+  const historySearchField = el(
+    'div',
+    { className: 'history-search' },
+    el('label', { className: 'history-label', for: 'history-search', text: 'Search history' }),
+    historySearch,
+  );
+  const historyStatus = el('p', { className: 'history-status', role: 'status' });
+  const historyBody = el('div', { className: 'history-body' });
+  historyPanel.append(
+    el(
+      'div',
+      { className: 'history-header' },
+      el('h2', { id: 'queue-history-heading', className: 'queue-heading', tabindex: '-1', text: 'History' }),
+      historySearchField,
+    ),
+    historyStatus,
+    historyBody,
+  );
   root.replaceChildren(announcer, queuePanel, historyPanel);
 
   function announce(message) {
@@ -702,65 +738,124 @@ export function initQueueView(root, ctx) {
 
   function renderHistory() {
     if (signal.aborted) return;
-    preservingFocus(historyPanel, buildHistory);
+    preservingFocus(historyBody, buildHistory);
   }
 
   function buildHistory() {
-    const heading = el('h2', { id: 'queue-history-heading', className: 'queue-heading', tabindex: '-1', text: 'History' });
     // History is shared storage for this browser; show only the signed-in account's entries.
     const entries = history.filter((entry) => belongsTo(entry, ctx.user.id));
+    historySearchField.hidden = entries.length === 0;
     if (entries.length === 0) {
-      return [heading, el('p', { className: 'placeholder', text: 'Finished queues show up here, so you can find and re-follow a channel later.' })];
+      historySearch.value = '';
+      historyStatus.textContent = '';
+      return [el('p', { className: 'placeholder', text: 'Finished queues show up here, so you can find and re-follow a channel later.' })];
     }
-    const list = el('ul', { className: 'history-list' });
-    for (const entry of entries) {
-      const { unfollowed, skipped } = historyCounts(entry);
-      const details = el(
-        'details',
-        { className: 'history-entry', open: openEntries.has(entry.id) },
+    const query = historySearch.value.trim();
+    if (query) return buildSearchResults(entries, query);
+    historyStatus.textContent = '';
+    return [el('ul', { className: 'history-list' }, ...entries.map((entry) => el('li', {}, buildHistoryEntryCard(entry))))];
+  }
+
+  function buildSearchResults(entries, query) {
+    const results = searchHistory(entries, query);
+    if (results.length === 0) {
+      historyStatus.textContent = `No channels in your history match "${query}".`;
+      return [];
+    }
+    historyStatus.textContent =
+      results.length > SEARCH_LIMIT
+        ? `Showing the ${SEARCH_LIMIT} most recent of ${results.length} matches. Type more to narrow it down.`
+        : plural(results.length, 'channel found', 'channels found');
+    const shown = results.slice(0, SEARCH_LIMIT);
+    return [
+      buildHistoryChannels(shown, 'Search results', (ch) => `${OUTCOME_LABEL[ch.outcome]} ${dayFormat.format(new Date(ch.finishedAt))}`),
+    ];
+  }
+
+  /** A collapsible block that stays open or closed across re-renders, remembered under `key`. */
+  function buildDisclosure(key, className, summary, ...children) {
+    const details = el('details', { className, open: openEntries.has(key) }, summary, ...children);
+    details.addEventListener('toggle', () => {
+      if (details.open) openEntries.add(key);
+      else openEntries.delete(key);
+    });
+    return details;
+  }
+
+  /** One finished queue: what was unfollowed up front, what was skipped folded away. */
+  function buildHistoryEntryCard(entry) {
+    const { unfollowed: unfollowedCount, skipped: skippedCount } = historyCounts(entry);
+    const unfollowed = entry.channels.filter((ch) => ch.outcome === OUTCOME.unfollowed);
+    const skipped = entry.channels.filter((ch) => ch.outcome === OUTCOME.skipped);
+
+    const names = unfollowed.slice(0, PREVIEW_NAMES).map((ch) => ch.displayName).join(', ');
+    const more = unfollowedCount - PREVIEW_NAMES;
+    const summary = el(
+      'summary',
+      { dataset: { focusKey: `entry-${entry.id}` } },
+      el('span', { className: 'history-date', text: dateFormat.format(new Date(entry.finishedAt)) }),
+      el('span', { className: 'history-counts', text: `${unfollowedCount} unfollowed, ${skippedCount} skipped` }),
+      names ? el('span', { className: 'history-preview', text: more > 0 ? `${names}, and ${more} more` : names }) : null,
+    );
+
+    const del = el('button', {
+      type: 'button',
+      className: 'button button-danger',
+      dataset: { focusKey: `delete-${entry.id}` },
+      text: 'Delete from history',
+    });
+    del.addEventListener('click', () => onDeleteEntry(entry));
+
+    return buildDisclosure(
+      entry.id,
+      'history-entry',
+      summary,
+      unfollowedCount > 0 ? buildHistoryChannels(unfollowed, 'Unfollowed channels') : null,
+      skippedCount > 0
+        ? buildDisclosure(
+            `${entry.id}:skipped`,
+            'history-skipped',
+            el('summary', { dataset: { focusKey: `skipped-${entry.id}` }, text: plural(skippedCount, 'skipped channel', 'skipped channels') }),
+            buildHistoryChannels(skipped, 'Skipped channels'),
+          )
+        : null,
+      el('div', { className: 'queue-actions' }, del),
+    );
+  }
+
+  /**
+   * @param {import('./queue-model.js').HistoryChannel[]} channels
+   * @param {string} label  Accessible name of the list.
+   * @param {(ch: any) => string} [describe]  Extra line under the name.
+   */
+  function buildHistoryChannels(channels, label, describe) {
+    const list = el('ul', { className: 'history-channels', 'aria-label': label });
+    for (const ch of channels) {
+      const gone = ch.outcome === OUTCOME.unfollowed;
+      list.append(
         el(
-          'summary',
-          {},
-          el('span', { className: 'history-date', text: dateFormat.format(new Date(entry.finishedAt)) }),
-          el('span', { className: 'history-counts', text: `${unfollowed} unfollowed, ${skipped} skipped` }),
+          'li',
+          { className: 'history-channel' },
+          avatar(ch.profileImageUrl, 40),
+          el(
+            'div',
+            { className: 'history-names' },
+            el('span', { className: 'history-name', text: ch.displayName }),
+            ch.displayName.toLowerCase() !== ch.login.toLowerCase() ? el('span', { className: 'history-detail', text: ch.login }) : null,
+            describe ? el('span', { className: 'history-detail', text: describe(ch) }) : null,
+          ),
+          el('a', {
+            className: 'history-link',
+            href: channelUrl(ch.login),
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            'aria-label': `${gone ? 'Re-follow' : 'Open'} ${ch.displayName} on Twitch (opens in a new tab)`,
+            text: gone ? 'Re-follow' : 'Open',
+          }),
         ),
       );
-      details.addEventListener('toggle', () => {
-        if (details.open) openEntries.add(entry.id);
-        else openEntries.delete(entry.id);
-      });
-
-      const channels = el('ul', { className: 'history-channels' });
-      for (const ch of entry.channels) {
-        channels.append(
-          el(
-            'li',
-            { className: 'history-channel' },
-            avatar(ch.profileImageUrl, 32),
-            el('span', { className: 'queue-item-name', text: ch.displayName }),
-            el('span', { className: `queue-badge queue-badge-${ch.outcome === OUTCOME.unfollowed ? 'done' : 'skipped'}`, text: OUTCOME_LABEL[ch.outcome] }),
-            el('a', {
-              className: 'history-link',
-              href: channelUrl(ch.login),
-              target: '_blank',
-              rel: 'noopener noreferrer',
-              'aria-label': `${ch.displayName} on Twitch (opens in a new tab)`,
-              text: 'Open on Twitch',
-            }),
-          ),
-        );
-      }
-      const del = el('button', {
-        type: 'button',
-        className: 'button button-danger history-delete',
-        dataset: { focusKey: `delete-${entry.id}` },
-        text: 'Delete from history',
-      });
-      del.addEventListener('click', () => onDeleteEntry(entry));
-      details.append(channels, el('div', { className: 'queue-actions' }, del));
-      list.append(el('li', {}, details));
     }
-    return [heading, list];
+    return list;
   }
 
   // Wiring.
@@ -772,6 +867,7 @@ export function initQueueView(root, ctx) {
   renderHistory();
 
   ctx.bus.addEventListener(EVENTS.queueStart, onQueueStart, { signal });
+  historySearch.addEventListener('input', renderHistory);
   document.addEventListener('visibilitychange', scheduleAutoCheck, { signal });
   window.addEventListener('focus', scheduleAutoCheck, { signal });
   window.addEventListener('storage', onStorage, { signal });
