@@ -19,6 +19,7 @@ import {
   PAGE_SIZES,
   SORTS,
   countSummary,
+  followDuration,
   mapVodResult,
   mergeChannels,
   paginate,
@@ -358,6 +359,8 @@ export function initFollowsView(root, ctx) {
     });
     const showLogin = row.login && row.login.toLowerCase() !== row.displayName.toLowerCase();
 
+    const duration = followDuration(row.followedAt, new Date());
+
     const vod = el('div', { className: 'follows-vod' });
     renderVod(vod, { status: 'loading' });
 
@@ -372,6 +375,7 @@ export function initFollowsView(root, ctx) {
         row.live ? el('span', { className: 'follows-live', textContent: 'Live' }) : null,
       ),
       el('div', { className: 'follows-date', textContent: `Followed ${formatDate(row.followedAt)}` }),
+      duration ? el('div', { className: 'follows-duration', textContent: `Following for ${duration}` }) : null,
       vod,
     );
 

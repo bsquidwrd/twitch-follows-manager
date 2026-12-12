@@ -275,6 +275,7 @@
 }
 
 .follows-date,
+.follows-duration,
 .follows-vod {
   font-size: 0.9rem;
   color: var(--muted);

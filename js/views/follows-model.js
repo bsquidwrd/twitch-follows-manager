@@ -127,6 +127,32 @@ export function visibleChannels(rows, { filter, query, sort } = {}) {
   return sortChannels(filterChannels(rows, { filter, query }), sort);
 }
 
+/**
+ * How long ago a follow started, in calendar years and months ("3 years, 2 months"), or days
+ * under a month. Uses local dates, matching how the follow date is displayed.
+ *
+ * @param {string} iso
+ * @param {Date} now
+ * @returns {string}  Empty when the date cannot be read.
+ */
+export function followDuration(iso, now) {
+  const start = new Date(iso);
+  if (Number.isNaN(start.getTime())) return '';
+  const unit = (n, name) => `${n} ${name}${n === 1 ? '' : 's'}`;
+
+  let months = (now.getFullYear() - start.getFullYear()) * 12 + now.getMonth() - start.getMonth();
+  if (now.getDate() < start.getDate()) months -= 1;
+  if (months < 1) {
+    const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    // Rounded because a day is 23 or 25 hours long when the clocks change.
+    const days = Math.round((midnight(now) - midnight(start)) / 86_400_000);
+    return days < 1 ? 'less than a day' : unit(days, 'day');
+  }
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  return [years > 0 && unit(years, 'year'), rest > 0 && unit(rest, 'month')].filter(Boolean).join(', ');
+}
+
 /** Page sizes the user can pick; the first is the default. */
 export const PAGE_SIZES = Object.freeze([25, 50, 75, 100]);
 

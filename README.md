@@ -8,7 +8,7 @@ Early development. See Development below to run it locally.
 
 ## Features
 
-- Log in with Twitch and see every channel you follow, with its profile picture, username, offline image, and follow date.
+- Log in with Twitch and see every channel you follow, with its profile picture, username, offline image, follow date, and how long you've followed it.
 - See which channels are live right now, and filter the list to live or offline channels.
 - Search by username, sort by follow date, and choose how many channels to show per page.
 - See each channel's latest VOD with its date, or "No VODs" when there isn't one.

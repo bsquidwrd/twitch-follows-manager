@@ -7,6 +7,7 @@ import {
   SORTS,
   countSummary,
   filterChannels,
+  followDuration,
   mapVodResult,
   mergeChannels,
   paginate,
@@ -179,6 +180,22 @@ test('countSummary counts shown, live, selected, and selected-but-hidden', () =>
     selected: 2,
     selectedHidden: 1,
   });
+});
+
+test('followDuration counts calendar years, months, and days', () => {
+  const now = new Date(2026, 11, 12, 9);
+  const since = (...date) => followDuration(new Date(...date).toISOString(), now);
+  assert.equal(since(2023, 9, 12, 20), '3 years, 2 months');
+  assert.equal(since(2023, 9, 13), '3 years, 1 month');
+  assert.equal(since(2024, 11, 12), '2 years');
+  assert.equal(since(2025, 11, 13), '11 months');
+  assert.equal(since(2025, 10, 12), '1 year, 1 month');
+  assert.equal(since(2026, 10, 12), '1 month');
+  assert.equal(since(2026, 10, 13), '29 days');
+  assert.equal(since(2026, 11, 11, 23), '1 day');
+  assert.equal(since(2026, 11, 12, 1), 'less than a day');
+  assert.equal(since(2026, 11, 13), 'less than a day');
+  assert.equal(followDuration('', now), '');
 });
 
 test('paginate slices pages and reports positions', () => {
