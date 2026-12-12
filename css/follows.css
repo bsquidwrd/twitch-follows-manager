@@ -184,7 +184,12 @@
 
 /* Rows. */
 
-/* Keeps a control reached with the keyboard from landing under the sticky selection bar. */
+.follows-list:focus {
+  outline: none;
+}
+
+/* Keeps the list start, and a control reached with the keyboard, clear of the sticky selection bar. */
+.follows-list,
 .follows-row a,
 .follows-check {
   scroll-margin-top: 9rem;
@@ -330,6 +335,18 @@
 .follows-empty {
   margin: 0;
   color: var(--muted);
+}
+
+.follows-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px var(--gap);
+}
+
+.follows-pager .button:disabled {
+  cursor: default;
 }
 
 @media (max-width: 600px) {

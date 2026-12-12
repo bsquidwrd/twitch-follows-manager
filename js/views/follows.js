@@ -2,7 +2,7 @@
  * Follow list view (with css/follows.css and js/views/follows-model.js).
  *
  * Loads Get Followed Channels (all pages), enriches with Get Users and Get Streams (100 ids per
- * call), renders rows with filter / search / sort and selection, fetches each channel's latest
+ * call), renders one page of rows with filter / search / sort and selection, fetches each channel's latest
  * VOD in the background with runThrottled() and shows progress, and dispatches
  * EVENTS.queueStart with the selected channels. EVENTS.unfollowed drops rows. The list collapses
  * while a queue is active (EVENTS.queueActive), with a button to show it again.
@@ -16,10 +16,12 @@ import { runThrottled } from '../throttle.js';
 import { chunk } from '../twitch-api.js';
 import {
   FILTERS,
+  PAGE_SIZES,
   SORTS,
   countSummary,
   mapVodResult,
   mergeChannels,
+  paginate,
   removeChannels,
   resizedImageUrl,
   selectedQueueChannels,
@@ -142,11 +144,13 @@ export function initFollowsView(root, ctx) {
   let selected = new Set();
   // Channels reported unfollowed, kept so a load that was already in flight can't bring them back.
   const removedIds = new Set();
-  const controls = { filter: FILTERS.all, query: '', sort: SORTS.newest };
+  const controls = { filter: FILTERS.all, query: '', sort: SORTS.newest, page: 1, pageSize: PAGE_SIZES[0] };
   /** @type {Map<string, { li: HTMLElement, checkbox: HTMLInputElement, vod: HTMLElement }>} */
   const rowEls = new Map();
-  /** @type {import('./follows-model.js').FollowRow[]} */
+  /** Rows matching the filter and search, across all pages. @type {import('./follows-model.js').FollowRow[]} */
   let visible = [];
+  /** The page of `visible` on screen. */
+  let current = paginate(visible, controls);
   let loaded = false;
   let queueActive = false;
   // Only applies while a queue is active; without one the list always shows.
@@ -162,6 +166,7 @@ export function initFollowsView(root, ctx) {
 
   const searchId = 'follows-search';
   const sortId = 'follows-sort';
+  const pageSizeId = 'follows-page-size';
   const search = /** @type {HTMLInputElement} */ (
     el('input', {
       type: 'search',
@@ -178,6 +183,14 @@ export function initFollowsView(root, ctx) {
       { id: sortId, className: 'follows-input' },
       el('option', { value: SORTS.newest, textContent: 'Followed: newest first' }),
       el('option', { value: SORTS.oldest, textContent: 'Followed: oldest first' }),
+    )
+  );
+
+  const pageSizeSelect = /** @type {HTMLSelectElement} */ (
+    el(
+      'select',
+      { id: pageSizeId, className: 'follows-input' },
+      ...PAGE_SIZES.map((size) => el('option', { value: String(size), textContent: String(size) })),
     )
   );
 
@@ -216,6 +229,12 @@ export function initFollowsView(root, ctx) {
       el('label', { className: 'follows-label', for: sortId, textContent: 'Sort' }),
       sortSelect,
     ),
+    el(
+      'div',
+      { className: 'follows-field' },
+      el('label', { className: 'follows-label', for: pageSizeId, textContent: 'Per page' }),
+      pageSizeSelect,
+    ),
   );
 
   const selectAll = /** @type {HTMLInputElement} */ (el('input', { type: 'checkbox' }));
@@ -223,7 +242,7 @@ export function initFollowsView(root, ctx) {
     'label',
     { className: 'follows-select-all' },
     selectAll,
-    el('span', { textContent: 'Select all visible' }),
+    el('span', { textContent: 'Select this page' }),
   );
   const counts = el('p', { className: 'follows-counts', 'aria-live': 'polite' });
   const clearSelection = /** @type {HTMLButtonElement} */ (
@@ -249,10 +268,26 @@ export function initFollowsView(root, ctx) {
   const progressBox = el('div', { className: 'follows-progress', hidden: true }, progressText, progress);
   progress.setAttribute('aria-label', 'Latest VOD loading progress');
 
-  const list = el('ul', { className: 'follows-list' });
+  // Focusable by script, so focus lands on the new page's channels after changing pages.
+  const list = el('ul', { className: 'follows-list', tabIndex: -1, 'aria-label': 'Channels on this page' });
   const empty = el('p', { className: 'follows-empty', hidden: true });
 
-  const body = el('div', { className: 'follows-body', hidden: true }, toolbar, selectionBar, progressBox, list, empty);
+  const previousPage = /** @type {HTMLButtonElement} */ (
+    el('button', { type: 'button', className: 'button', textContent: 'Previous' })
+  );
+  const nextPage = /** @type {HTMLButtonElement} */ (
+    el('button', { type: 'button', className: 'button', textContent: 'Next' })
+  );
+  const pageText = el('span');
+  const pager = el(
+    'nav',
+    { className: 'follows-pager', 'aria-label': 'Channel list pages' },
+    previousPage,
+    pageText,
+    nextPage,
+  );
+
+  const body = el('div', { className: 'follows-body', hidden: true }, toolbar, selectionBar, progressBox, list, empty, pager);
   root.replaceChildren(header, status, body);
 
   // Rendering.
@@ -356,13 +391,15 @@ export function initFollowsView(root, ctx) {
   }
 
   function updateSelectionUi() {
-    const state = visibleSelectionState(selected, visible);
+    const state = visibleSelectionState(selected, current.rows);
     selectAll.checked = state === 'all';
     selectAll.indeterminate = state === 'some';
     selectAll.disabled = visible.length === 0;
 
     const c = countSummary(rows, visible, selected);
-    let text = `Showing ${c.shown} of ${c.total} (${c.live} live). ${c.selected} selected`;
+    const matches = c.shown === c.total ? `${c.total}` : `${c.shown} matching, ${c.total} total`;
+    const range = c.shown === 0 ? '0' : `${current.from} to ${current.to}`;
+    let text = `Showing ${range} of ${matches} (${c.live} live). ${c.selected} selected`;
     if (c.selectedHidden > 0) text += `, ${c.selectedHidden} hidden by filters`;
     counts.textContent = `${text}.`;
 
@@ -372,8 +409,10 @@ export function initFollowsView(root, ctx) {
 
   function render() {
     visible = visibleChannels(rows, controls);
+    current = paginate(visible, controls);
+    controls.page = current.page;
     const items = [];
-    for (const row of visible) {
+    for (const row of current.rows) {
       const parts = rowEls.get(row.id);
       if (!parts) continue;
       parts.checkbox.checked = selected.has(row.id);
@@ -391,28 +430,50 @@ export function initFollowsView(root, ctx) {
     } else {
       empty.hidden = true;
     }
+    pager.hidden = current.pages === 1;
+    previousPage.disabled = current.page === 1;
+    nextPage.disabled = current.page === current.pages;
+    pageText.textContent = `Page ${current.page} of ${current.pages}`;
     updateSelectionUi();
   }
 
-  // Controls.
+  /** @param {number} page */
+  function goToPage(page) {
+    controls.page = page;
+    render();
+    list.focus({ preventScroll: true });
+    list.scrollIntoView({ block: 'start' });
+  }
+
+  // Controls. Anything that changes which rows match goes back to the first page.
 
   search.addEventListener('input', () => {
     controls.query = search.value;
+    controls.page = 1;
     render();
   });
   sortSelect.addEventListener('change', () => {
     controls.sort = sortSelect.value;
+    controls.page = 1;
     render();
   });
+  pageSizeSelect.addEventListener('change', () => {
+    controls.pageSize = Number(pageSizeSelect.value);
+    controls.page = 1;
+    render();
+  });
+  previousPage.addEventListener('click', () => goToPage(controls.page - 1));
+  nextPage.addEventListener('click', () => goToPage(controls.page + 1));
   filterGroup.addEventListener('change', (event) => {
     const target = /** @type {HTMLInputElement} */ (event.target);
     if (target.name === 'follows-filter') {
       controls.filter = target.value;
+      controls.page = 1;
       render();
     }
   });
   selectAll.addEventListener('change', () => {
-    selected = toggleSelectAllVisible(selected, visible);
+    selected = toggleSelectAllVisible(selected, current.rows);
     render();
   });
   clearSelection.addEventListener('click', () => {

@@ -127,8 +127,34 @@ export function visibleChannels(rows, { filter, query, sort } = {}) {
   return sortChannels(filterChannels(rows, { filter, query }), sort);
 }
 
+/** Page sizes the user can pick; the first is the default. */
+export const PAGE_SIZES = Object.freeze([25, 50, 75, 100]);
+
 /**
- * Whether every, some, or none of the visible rows is selected. Drives the "select all visible"
+ * One page of rows. A page past the end (for example after unfollowing the last channels on it)
+ * becomes the last page.
+ *
+ * @param {FollowRow[]} rows
+ * @param {{ page: number, pageSize: number }} state  page starts at 1.
+ * @returns {{ rows: FollowRow[], page: number, pages: number, from: number, to: number }}
+ *   from and to are 1-based positions in rows, both 0 when there are none.
+ */
+export function paginate(rows, { page, pageSize }) {
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const current = Math.min(Math.max(1, page), pages);
+  const start = (current - 1) * pageSize;
+  const pageRows = rows.slice(start, start + pageSize);
+  return {
+    rows: pageRows,
+    page: current,
+    pages,
+    from: pageRows.length === 0 ? 0 : start + 1,
+    to: start + pageRows.length,
+  };
+}
+
+/**
+ * Whether every, some, or none of the visible rows is selected. Drives the "select this page"
  * checkbox (checked, indeterminate, unchecked).
  *
  * @param {Set<string>} selected
@@ -146,7 +172,7 @@ export function visibleSelectionState(selected, visible) {
 
 /**
  * Selects every visible row, or clears the visible rows when all of them are already selected.
- * Selected rows hidden by the current filter or search are left alone. Returns a new Set.
+ * Selected rows on other pages or hidden by the current filter or search are left alone. Returns a new Set.
  *
  * @param {Set<string>} selected
  * @param {FollowRow[]} visible
