@@ -9,7 +9,8 @@ The app has three areas: the shell (sign-in, storage, API client, shared plumbin
 | File | Area | Purpose |
 | --- | --- | --- |
 | `index.html` | Shell | Page skeleton, CSP, mount points `#follows-view` and `#queue-view` |
-| `css/base.css` | Shell | Shared tokens (colors, spacing), header, buttons, notice banner |
+| `privacy.html` | Shell | Privacy policy. Static, with no scripts and its own stricter CSP. Update it and its date when the app changes what it stores or requests |
+| `css/base.css` | Shell | Shared tokens (colors, spacing), header, footer, buttons, notice banner, privacy page text |
 | `js/app.js` | Shell | Entry point: sign-in flow, header, "Clear all", builds the `ViewContext` and calls both views |
 | `js/config.js` | Shell | Client ID, scope, Twitch URLs, redirect URI |
 | `js/auth.js` | Shell | PKCE sign-in, refresh, validate, revoke |
