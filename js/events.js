@@ -9,8 +9,13 @@
  */
 
 export const EVENTS = Object.freeze({
-  /** 2A -> 2B. The user selected channels and asked to start a queue. detail: { channels: Channel[] } */
+  /** Follow list to queue. The user selected channels and asked to start a queue. detail: { channels: Channel[] } */
   queueStart: 'queue-start',
-  /** 2B -> 2A. Channels confirmed unfollowed; drop them from the list. detail: { ids: string[] } */
+  /** Queue to follow list. Channels confirmed unfollowed; drop them from the list. detail: { ids: string[] } */
   unfollowed: 'unfollowed',
+  /**
+   * Queue to follow list. A queue became active (started or resumed) or the last one finished or
+   * ended. Only sent when the value changes. detail: { active: boolean }
+   */
+  queueActive: 'queue-active',
 });

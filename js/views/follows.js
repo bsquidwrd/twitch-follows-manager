@@ -4,7 +4,8 @@
  * Loads Get Followed Channels (all pages), enriches with Get Users and Get Streams (100 ids per
  * call), renders rows with filter / search / sort and selection, fetches each channel's latest
  * VOD in the background with runThrottled() and shows progress, and dispatches
- * EVENTS.queueStart with the selected channels. EVENTS.unfollowed drops rows.
+ * EVENTS.queueStart with the selected channels. EVENTS.unfollowed drops rows. The list collapses
+ * while a queue is active (EVENTS.queueActive), with a button to show it again.
  *
  * Pure logic lives in follows-model.js. This file only touches the DOM and the API.
  */
@@ -146,9 +147,17 @@ export function initFollowsView(root, ctx) {
   const rowEls = new Map();
   /** @type {import('./follows-model.js').FollowRow[]} */
   let visible = [];
+  let loaded = false;
+  let queueActive = false;
+  // Only applies while a queue is active; without one the list always shows.
+  let collapsed = false;
 
   // Static structure.
   const heading = el('h2', { className: 'follows-heading', textContent: 'Followed channels' });
+  const toggleList = /** @type {HTMLButtonElement} */ (
+    el('button', { type: 'button', className: 'button', hidden: true })
+  );
+  const header = el('div', { className: 'follows-header' }, heading, toggleList);
   const status = el('p', { className: 'follows-status', textContent: 'Loading your follows...' });
 
   const searchId = 'follows-search';
@@ -244,9 +253,16 @@ export function initFollowsView(root, ctx) {
   const empty = el('p', { className: 'follows-empty', hidden: true });
 
   const body = el('div', { className: 'follows-body', hidden: true }, toolbar, selectionBar, progressBox, list, empty);
-  root.replaceChildren(heading, status, body);
+  root.replaceChildren(header, status, body);
 
   // Rendering.
+
+  function renderCollapsed() {
+    const hide = queueActive && collapsed;
+    body.hidden = !loaded || hide;
+    toggleList.hidden = !loaded || !queueActive;
+    toggleList.textContent = hide ? 'Show channel list' : 'Hide channel list';
+  }
 
   /**
    * @param {HTMLElement} cell
@@ -407,10 +423,28 @@ export function initFollowsView(root, ctx) {
     // Queue in the order of the current sort, so it matches what the user sees.
     const channels = selectedQueueChannels(sortChannels(rows, controls.sort), selected);
     if (channels.length === 0) return;
+    // Collapse before the queue view scrolls itself into view.
+    collapsed = true;
+    renderCollapsed();
     ctx.bus.dispatchEvent(new CustomEvent(EVENTS.queueStart, { detail: { channels } }));
     selected = new Set();
     render();
   });
+
+  toggleList.addEventListener('click', () => {
+    collapsed = !collapsed;
+    renderCollapsed();
+  });
+
+  ctx.bus.addEventListener(
+    EVENTS.queueActive,
+    (event) => {
+      queueActive = /** @type {CustomEvent<{ active: boolean }>} */ (event).detail.active;
+      collapsed = queueActive;
+      renderCollapsed();
+    },
+    { signal },
+  );
 
   ctx.bus.addEventListener(
     EVENTS.unfollowed,
@@ -499,7 +533,8 @@ export function initFollowsView(root, ctx) {
     rowEls.clear();
     for (const row of rows) buildRow(row);
     status.hidden = true;
-    body.hidden = false;
+    loaded = true;
+    renderCollapsed();
     render();
     loadVods();
   }

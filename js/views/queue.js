@@ -119,6 +119,8 @@ export function initQueueView(root, ctx) {
   let checkTimer = null;
   let lastSummary = '';
   let saveWarned = false;
+  /** Last value sent with EVENTS.queueActive. */
+  let announcedActive = false;
   /** History entries the user has expanded, kept across re-renders. */
   const openEntries = new Set();
 
@@ -518,6 +520,12 @@ export function initQueueView(root, ctx) {
 
   function renderQueue({ focusCurrent = false } = {}) {
     if (signal.aborted) return;
+    // Before rendering, so the follow list has collapsed or expanded by the time focus scrolls.
+    const active = queue !== null;
+    if (active !== announcedActive) {
+      announcedActive = active;
+      ctx.bus.dispatchEvent(new CustomEvent(EVENTS.queueActive, { detail: { active } }));
+    }
     preservingFocus(queuePanel, buildQueue, {
       focusSelector: focusCurrent ? (queue ? '.queue-open' : '#queue-heading') : undefined,
     });

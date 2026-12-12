@@ -86,8 +86,11 @@ Defined in `js/events.js`. Channels passed between views use `{ id, login, displ
 
 | Event | Direction | `detail` |
 | --- | --- | --- |
-| `EVENTS.queueStart` | 2A to 2B | `{ channels: Channel[] }` |
-| `EVENTS.unfollowed` | 2B to 2A | `{ ids: string[] }` |
+| `EVENTS.queueStart` | Follow list to queue | `{ channels: Channel[] }` |
+| `EVENTS.unfollowed` | Queue to follow list | `{ ids: string[] }` |
+| `EVENTS.queueActive` | Queue to follow list | `{ active: boolean }` |
+
+`queueActive` is sent only when the value changes, including at startup when a saved queue is resumed. The follow list collapses while a queue is active. The follow list view must be initialized first so it hears the startup event.
 
 ```js
 ctx.bus.dispatchEvent(new CustomEvent(EVENTS.queueStart, { detail: { channels } }));
