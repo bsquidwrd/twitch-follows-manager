@@ -18,6 +18,7 @@ Early development. See Development below to run it locally.
 - Or let the queue unfollow for you. Automatic mode is optional: it blocks each channel, which removes the follow, then unblocks it unless you choose to keep it blocked. You can stop it at any time.
 - Block or unblock channels from your history.
 - Keep a history of past queues, and search it by display name or login to find and re-follow a channel later.
+- Export your history to a file, and import it again after a browser reset or on another device.
 - Sign out to delete all saved data and remove the app's access to your Twitch account.
 
 ## Supported devices

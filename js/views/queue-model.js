@@ -20,6 +20,9 @@
  *
  * The current channel is always the first pending one, so skipping or finishing a channel
  * advances the queue and a resumed queue lands on the same channel it left off at.
+ *
+ * Exported history file: { app: 'ink-sweep', type: 'history', version: 1, exportedAt, entries: History }
+ * with one Twitch account's entries.
  */
 
 export const QUEUE_VERSION = 1;
@@ -56,6 +59,9 @@ const OUTCOMES = new Set(Object.values(OUTCOME));
 
 /** Twitch logins are letters, digits, and underscores; anything else never reaches a URL. */
 const LOGIN_PATTERN = /^[A-Za-z0-9_]{1,25}$/;
+
+/** Marks a JSON file as an Ink Sweep history export. Raise the version when old files stop being readable. */
+const HISTORY_FILE = Object.freeze({ app: 'ink-sweep', type: 'history', version: 1 });
 
 /**
  * @typedef {{ id: string, login: string, displayName: string, profileImageUrl: string }} Channel
@@ -569,6 +575,76 @@ export function parseHistory(raw) {
     return true;
   });
   return { entries: unique, dropped };
+}
+
+/**
+ * The text of a history file, for the user to keep outside this browser.
+ *
+ * @param {HistoryEntry[]} entries
+ * @param {{ userId: string, now: Date }} options  Only this account's entries are included.
+ * @returns {string}
+ */
+export function buildHistoryFile(entries, { userId, now }) {
+  const own = entries.filter((entry) => belongsTo(entry, userId));
+  return `${JSON.stringify({ ...HISTORY_FILE, exportedAt: now.toISOString(), entries: own }, null, 2)}\n`;
+}
+
+/**
+ * @param {string} login
+ * @param {Date} now
+ * @returns {string}  Dated in the user's time zone, so it matches the day they saved it.
+ */
+export function historyFileName(login, now) {
+  const two = (n) => String(n).padStart(2, '0');
+  return `ink-sweep-history-${login}-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}.json`;
+}
+
+/**
+ * Reads a history file the user picked. It may have been edited or come from somewhere else, so
+ * every entry is validated.
+ *
+ * @param {string} text
+ * @param {string} userId
+ * @returns {{ entries: HistoryEntry[], dropped: number, foreign: number }}  `dropped` entries were
+ *   unreadable; `foreign` ones belong to another Twitch account. Neither is in `entries`.
+ * @throws {Error} when the text is not a history file. The message is for the user.
+ */
+export function parseHistoryFile(text, userId) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  if (!isObject(raw) || raw.app !== HISTORY_FILE.app || raw.type !== HISTORY_FILE.type || !Array.isArray(raw.entries)) {
+    throw new Error('That file isn\'t an Ink Sweep history export.');
+  }
+  if (raw.version !== HISTORY_FILE.version) {
+    throw new Error('That file was made by a different version of Ink Sweep. Reload the page and try again.');
+  }
+  const { entries, dropped } = parseHistory(raw.entries);
+  // A malformed id would make Twitch reject every later block list request that includes it.
+  const readable = entries.filter((entry) => entry.channels.every((ch) => /^\d+$/.test(ch.id)));
+  const own = readable.filter((entry) => belongsTo(entry, userId));
+  return {
+    entries: own,
+    dropped: dropped + entries.length - readable.length,
+    foreign: readable.length - own.length,
+  };
+}
+
+/**
+ * Adds imported entries. An entry already in history keeps its current copy, which may be newer
+ * than the file.
+ *
+ * @param {HistoryEntry[]} entries
+ * @param {HistoryEntry[]} imported
+ * @returns {{ entries: HistoryEntry[], added: number }}
+ */
+export function mergeHistory(entries, imported) {
+  const have = new Set(entries.map((entry) => entry.id));
+  const fresh = imported.filter((entry) => !have.has(entry.id));
+  return { entries: sortHistory([...entries, ...fresh]), added: fresh.length };
 }
 
 /**

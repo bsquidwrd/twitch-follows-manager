@@ -12,7 +12,7 @@
  * An automatic queue (js/views/queue-auto.js) instead blocks each channel, which removes the follow,
  * then unblocks it unless the user ticked "Keep blocked". It needs an extra permission (ctx.blocks),
  * starts only after a confirmation, and after a reload waits for the user to resume it. History can
- * block and unblock channels with the same permission.
+ * block and unblock channels with the same permission, and can be exported to a file and imported again.
  *
  * @param {{ queueRoot: HTMLElement, historyRoot: HTMLElement }} roots  The #queue-view and
  *   #history-view tab panels. Render only inside them.
@@ -34,6 +34,7 @@ import {
   addHistoryEntry,
   belongsTo,
   buildHistoryEntry,
+  buildHistoryFile,
   channelUrl,
   confirmUnfollowed,
   createCheckGate,
@@ -41,6 +42,7 @@ import {
   currentChannel,
   hasActivity,
   historyCounts,
+  historyFileName,
   isAuto,
   isCurrent,
   isFinished,
@@ -49,8 +51,10 @@ import {
   markHistoryUnfollowed,
   markOpened,
   markSkipped,
+  mergeHistory,
   needsUnblock,
   parseHistory,
+  parseHistoryFile,
   parseQueueText,
   parseStoredQueue,
   progress,
@@ -178,6 +182,16 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
     el('label', { className: 'history-label', for: 'history-search', text: 'Search history' }),
     historySearch,
   );
+  const historyExport = /** @type {HTMLButtonElement} */ (
+    el('button', { type: 'button', className: 'button', text: 'Export history' })
+  );
+  const historyImport = /** @type {HTMLButtonElement} */ (
+    el('button', { type: 'button', className: 'button', text: 'Import history' })
+  );
+  // Opened by the Import button, so it needs no focus or label of its own.
+  const historyFile = /** @type {HTMLInputElement} */ (
+    el('input', { type: 'file', accept: '.json,application/json', hidden: true })
+  );
   const historyStatus = el('p', { className: 'history-status', role: 'status' });
   const historyBody = el('div', { className: 'history-body' });
   historyPanel.append(
@@ -186,6 +200,12 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
       { className: 'history-header' },
       el('h2', { id: 'queue-history-heading', className: 'queue-heading', tabindex: '-1', text: 'History' }),
       historySearchField,
+    ),
+    el(
+      'div',
+      { className: 'history-transfer' },
+      el('p', { text: 'History is saved only in this browser. Export it to keep a copy, then import that file to bring it back.' }),
+      el('div', { className: 'queue-actions' }, historyExport, historyImport, historyFile),
     ),
     historyStatus,
     historyBody,
@@ -623,9 +643,10 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
     renderHistory();
   }
 
-  /** Channels may have been blocked or unblocked on Twitch since the last visit. */
+  /** Channels may have been blocked or unblocked on Twitch since the last visit, or since an export. */
   async function loadBlocked() {
     if (!ctx.blocks.allowed()) return;
+    changedBlocks.clear();
     const ids = new Set(
       history.filter((entry) => belongsTo(entry, ctx.user.id)).flatMap((entry) => entry.channels.map((ch) => ch.id)),
     );
@@ -829,6 +850,55 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
     renderHistory();
     ctx.announce('History entry deleted.');
     historyPanel.querySelector('h2')?.focus();
+  }
+
+  function onExportHistory() {
+    refreshHistory();
+    const now = new Date();
+    const text = buildHistoryFile(history, { userId: ctx.user.id, now });
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    el('a', { href: url, download: historyFileName(ctx.user.login, now) }).click();
+    // Some browsers start reading the file only after the click has returned.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  async function onImportHistory() {
+    const file = historyFile.files?.[0];
+    if (!file) return;
+    let imported;
+    try {
+      const text = await file.text();
+      imported = parseHistoryFile(text, ctx.user.id);
+    } catch (error) {
+      if (!signal.aborted) ctx.notify(`Could not import history. ${error.message}`, { error: true });
+      return;
+    } finally {
+      // Lets the same file be picked again.
+      historyFile.value = '';
+    }
+    if (!canSave()) return;
+    refreshHistory();
+    const { entries, added } = mergeHistory(history, imported.entries);
+    if (added > 0) {
+      // Saved before it is shown, so a file too big for this browser leaves history as it was.
+      if (!ctx.storage.set(KEYS.history, entries)) {
+        ctx.notify('Could not import history. This browser\'s storage is full or unavailable.', { error: true });
+        return;
+      }
+      history = entries;
+      renderHistory();
+      loadBlocked();
+    }
+    const { dropped, foreign } = imported;
+    const known = imported.entries.length - added;
+    const parts = [added > 0 ? `Imported ${plural(added, 'queue', 'queues')}.` : 'Nothing was imported.'];
+    if (known > 0) parts.push(`${plural(known, 'queue was', 'queues were')} already in your history.`);
+    if (foreign > 0) {
+      parts.push(`${plural(foreign, 'queue belongs', 'queues belong')} to another Twitch account. Sign in with that account to import ${foreign === 1 ? 'it' : 'them'}.`);
+    }
+    if (dropped > 0) parts.push(`${plural(dropped, 'queue', 'queues')} could not be read.`);
+    if (parts.length === 1 && added === 0) parts.push('That file has no history in it.');
+    ctx.notify(parts.join(' '), { error: foreign > 0 || dropped > 0 });
   }
 
   // Rendering.
@@ -1202,6 +1272,7 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
     // History is shared storage for this browser; show only the signed-in account's entries.
     const entries = history.filter((entry) => belongsTo(entry, ctx.user.id));
     historySearchField.hidden = entries.length === 0;
+    historyExport.disabled = entries.length === 0;
     if (entries.length === 0) {
       historySearch.value = '';
       historyStatus.textContent = '';
@@ -1362,6 +1433,9 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
     { signal },
   );
   historySearch.addEventListener('input', renderHistory);
+  historyExport.addEventListener('click', onExportHistory);
+  historyImport.addEventListener('click', () => historyFile.click());
+  historyFile.addEventListener('change', onImportHistory);
   document.addEventListener('visibilitychange', scheduleAutoCheck, { signal });
   window.addEventListener('focus', scheduleAutoCheck, { signal });
   window.addEventListener('storage', onStorage, { signal });
