@@ -1,16 +1,16 @@
-# twitch-follows-manager
+# Ink Sweep
 
 A browser-only tool for reviewing the Twitch channels you follow and working through unfollowing the ones you no longer watch.
 
 ## Status
 
-Early development. Nothing to install or run yet.
+Early development. See Development below to run it locally.
 
 ## Features
 
-- Log in with Twitch and see every channel you follow, with its profile picture, username, offline image, and follow date.
+- Log in with Twitch and see every channel you follow, with its profile picture, username, offline image, follow date, and how long you've followed it.
 - See which channels are live right now, and filter the list to live or offline channels.
-- Search by username, and sort by follow date.
+- Search by username, sort by follow date, and choose how many channels to show per page.
 - See each channel's latest VOD with its date, or "No VODs" when there isn't one.
 - Select channels and work through them in an unfollow queue. The queue opens each channel in a new tab, then checks that the unfollow went through before marking it done.
 - Keep a history of past queues, so a channel can be found and re-followed later.
@@ -41,6 +41,22 @@ Twitch removed the API endpoints for following and unfollowing channels in July 
   - Get Users: usernames, profile pictures, and offline images.
   - Get Streams: live status.
   - Get Videos: each channel's latest VOD.
+
+## Development
+
+The app is plain HTML, CSS, and JavaScript modules with no build step and no dependencies. Serve the repo root on port 8080 and open `http://localhost:8080/`. Use exactly that URL: it is the registered Twitch redirect URI, so `127.0.0.1` or another port will fail to sign in.
+
+```bash
+python3 -m http.server 8080
+```
+
+Run the unit tests with Node's built-in test runner:
+
+```bash
+node --test
+```
+
+See [docs/architecture.md](docs/architecture.md) for what each module owns and how the views plug in.
 
 ## License
 

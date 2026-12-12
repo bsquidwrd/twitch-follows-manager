@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://api.twitch.tv https://id.twitch.tv; img-src 'self' https://static-cdn.jtvnw.net; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Ink Sweep</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/follows.css">
+  <link rel="stylesheet" href="css/queue.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="brand" id="brand" tabindex="-1">Ink Sweep</h1>
+    <div class="account" id="account" hidden>
+      <img class="avatar" id="account-avatar" alt="" width="32" height="32">
+      <span class="account-name" id="account-name"></span>
+      <button type="button" class="button" id="retry" hidden>Retry</button>
+      <button type="button" class="button button-danger" id="clear-all">Clear all</button>
+    </div>
+  </header>
+
+  <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+
+  <main id="main">
+    <section class="signed-out" id="signed-out" hidden>
+      <p>Review the Twitch channels you follow and work through unfollowing the ones you no longer watch. Everything runs in your browser; the only permission requested is read-only access to your follows.</p>
+      <button type="button" class="button button-primary" id="sign-in">Sign in with Twitch</button>
+    </section>
+
+    <p class="loading" id="loading">Loading&hellip;</p>
+
+    <div class="signed-in" id="signed-in" hidden>
+      <!-- Follow list (js/views/follows.js). -->
+      <section class="view" id="follows-view" aria-label="Followed channels"></section>
+      <!-- Unfollow queue and history (js/views/queue.js). -->
+      <section class="view" id="queue-view" aria-label="Unfollow queue and history"></section>
+    </div>
+  </main>
+
+  <button type="button" class="button to-top" id="to-top" hidden><span aria-hidden="true">&uarr;</span> Back to top</button>
+
+  <noscript><p class="notice">Ink Sweep needs JavaScript to talk to Twitch.</p></noscript>
+</body>
+</html>

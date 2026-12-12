@@ -1,0 +1,561 @@
+/**
+ * Pure state for the unfollow queue and its history. No DOM, no storage, no network, so it runs
+ * under node --test. Every function returns a new object instead of mutating its input.
+ *
+ * Stored shapes (KEYS.queue and KEYS.history):
+ *
+ *   Queue: {
+ *     version: 1, id, userId (Twitch account the queue belongs to), createdAt (ISO string),
+ *     openedId (channel id opened on Twitch, or null),
+ *     channels: [{ id, login, displayName, profileImageUrl, status: 'pending' | 'done' | 'skipped' }]
+ *   }
+ *
+ *   History: [{
+ *     version: 1, id, userId, createdAt, finishedAt,
+ *     channels: [{ id, login, displayName, profileImageUrl, outcome: 'unfollowed' | 'skipped' }]
+ *   }]  newest first
+ *
+ * The current channel is always the first pending one, so skipping or finishing a channel
+ * advances the queue and a resumed queue lands on the same channel it left off at.
+ */
+
+export const QUEUE_VERSION = 1;
+
+export const STATUS = Object.freeze({
+  pending: 'pending',
+  done: 'done',
+  skipped: 'skipped',
+});
+
+export const OUTCOME = Object.freeze({
+  unfollowed: 'unfollowed',
+  skipped: 'skipped',
+});
+
+const STATUSES = new Set(Object.values(STATUS));
+const OUTCOMES = new Set(Object.values(OUTCOME));
+
+/** Twitch logins are letters, digits, and underscores; anything else never reaches a URL. */
+const LOGIN_PATTERN = /^[A-Za-z0-9_]{1,25}$/;
+
+/**
+ * @typedef {{ id: string, login: string, displayName: string, profileImageUrl: string }} Channel
+ * @typedef {Channel & { status: 'pending' | 'done' | 'skipped' }} QueueChannel
+ * @typedef {{ version: number, id: string, userId: string | null, createdAt: string, openedId: string | null,
+ *   channels: QueueChannel[] }} Queue
+ * @typedef {Channel & { outcome: 'unfollowed' | 'skipped' }} HistoryChannel
+ * @typedef {{ version: number, id: string, userId: string | null, createdAt: string, finishedAt: string,
+ *   channels: HistoryChannel[] }} HistoryEntry
+ */
+
+function readUserId(raw) {
+  return typeof raw.userId === 'string' && raw.userId !== '' ? raw.userId : null;
+}
+
+/**
+ * True when a stored queue or history entry belongs to the signed-in Twitch account. Anything
+ * without a matching user id (another account on this browser) is left alone and not shown.
+ *
+ * @param {{ userId?: string | null } | null | undefined} item
+ * @param {string} userId
+ */
+export function belongsTo(item, userId) {
+  return Boolean(item) && item.userId === userId;
+}
+
+function isObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isDateString(value) {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
+/**
+ * Validates and copies a channel from the bus or from storage.
+ *
+ * @param {any} raw
+ * @returns {Channel | null}  null when the id or login is unusable.
+ */
+export function normalizeChannel(raw) {
+  if (!isObject(raw)) {
+    return null;
+  }
+  const { id, login } = raw;
+  if (typeof id !== 'string' || id === '' || typeof login !== 'string' || !LOGIN_PATTERN.test(login)) {
+    return null;
+  }
+  const displayName = typeof raw.displayName === 'string' && raw.displayName !== '' ? raw.displayName : login;
+  const profileImageUrl =
+    typeof raw.profileImageUrl === 'string' && raw.profileImageUrl.startsWith('https://')
+      ? raw.profileImageUrl
+      : '';
+  return { id, login, displayName, profileImageUrl };
+}
+
+/**
+ * Normalizes a list of channels, dropping invalid entries and repeated ids.
+ *
+ * @param {any} list
+ * @returns {Channel[]}
+ */
+export function normalizeChannels(list) {
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    const channel = normalizeChannel(raw);
+    if (channel && !seen.has(channel.id)) {
+      seen.add(channel.id);
+      out.push(channel);
+    }
+  }
+  return out;
+}
+
+/** @param {string} login */
+export function channelUrl(login) {
+  return `https://www.twitch.tv/${encodeURIComponent(login)}`;
+}
+
+/**
+ * @param {any[]} channels
+ * @param {{ id: string, now: Date, userId?: string | null }} options
+ * @returns {Queue}
+ */
+export function createQueue(channels, { id, now, userId = null }) {
+  return {
+    version: QUEUE_VERSION,
+    id,
+    userId,
+    createdAt: now.toISOString(),
+    openedId: null,
+    channels: normalizeChannels(channels).map((ch) => ({ ...ch, status: STATUS.pending })),
+  };
+}
+
+/**
+ * Appends channels that are not already in the queue (in any status).
+ *
+ * @param {Queue} queue
+ * @param {any[]} channels
+ * @returns {{ queue: Queue, added: number }}
+ */
+export function addChannels(queue, channels) {
+  const have = new Set(queue.channels.map((ch) => ch.id));
+  const fresh = normalizeChannels(channels).filter((ch) => !have.has(ch.id));
+  return {
+    queue: { ...queue, channels: [...queue.channels, ...fresh.map((ch) => ({ ...ch, status: STATUS.pending }))] },
+    added: fresh.length,
+  };
+}
+
+/**
+ * @param {Queue} queue
+ * @returns {QueueChannel | null}  The first pending channel.
+ */
+export function currentChannel(queue) {
+  return queue.channels.find((ch) => ch.status === STATUS.pending) ?? null;
+}
+
+/** @param {Queue} queue */
+export function isFinished(queue) {
+  return currentChannel(queue) === null;
+}
+
+/**
+ * @param {Queue} queue
+ * @returns {{ position: number, total: number, done: number, skipped: number, pending: number }}
+ *   `position` is the 1-based number of the current channel ("3 of 12"), or `total` when finished.
+ */
+export function progress(queue) {
+  let done = 0;
+  let skipped = 0;
+  for (const ch of queue.channels) {
+    if (ch.status === STATUS.done) done += 1;
+    if (ch.status === STATUS.skipped) skipped += 1;
+  }
+  const total = queue.channels.length;
+  const pending = total - done - skipped;
+  return { position: pending === 0 ? total : done + skipped + 1, total, done, skipped, pending };
+}
+
+/**
+ * Sets a pending channel's status. Channels already done or skipped are left alone, so a late
+ * follow check cannot overwrite a choice the user made meanwhile.
+ *
+ * @param {Queue} queue
+ * @param {string} channelId
+ * @param {'done' | 'skipped'} status
+ * @returns {Queue}
+ */
+function settle(queue, channelId, status) {
+  const index = queue.channels.findIndex((ch) => ch.id === channelId);
+  if (index === -1 || queue.channels[index].status !== STATUS.pending) {
+    return queue;
+  }
+  const channels = queue.channels.slice();
+  channels[index] = { ...channels[index], status };
+  return { ...queue, channels, openedId: queue.openedId === channelId ? null : queue.openedId };
+}
+
+/** @param {Queue} queue @param {string} channelId */
+export function markDone(queue, channelId) {
+  return settle(queue, channelId, STATUS.done);
+}
+
+/** @param {Queue} queue @param {string} channelId */
+export function markSkipped(queue, channelId) {
+  return settle(queue, channelId, STATUS.skipped);
+}
+
+/**
+ * Marks a channel done after the API confirmed the follow is gone. Unlike markDone this also
+ * upgrades a skipped channel: the user skipped it while the check was running, but the unfollow
+ * happened, so history should say so.
+ *
+ * @param {Queue | null} queue  The queue as it is now, after the check settled.
+ * @param {string} channelId
+ * @returns {{ queue: Queue | null, outcome: 'done' | 'upgraded' | 'unchanged' | 'absent' }}
+ *   `done`: it was pending (the normal path, the queue moves on). `upgraded`: it was skipped and is
+ *   now done. `unchanged`: it was already done. `absent`: no queue, or the queue was replaced and no
+ *   longer holds the channel.
+ */
+export function confirmUnfollowed(queue, channelId) {
+  const index = queue ? queue.channels.findIndex((ch) => ch.id === channelId) : -1;
+  if (index === -1) {
+    return { queue, outcome: 'absent' };
+  }
+  const status = queue.channels[index].status;
+  if (status === STATUS.pending) {
+    return { queue: markDone(queue, channelId), outcome: 'done' };
+  }
+  if (status === STATUS.done) {
+    return { queue, outcome: 'unchanged' };
+  }
+  const channels = queue.channels.slice();
+  channels[index] = { ...channels[index], status: STATUS.done };
+  return { queue: { ...queue, channels }, outcome: 'upgraded' };
+}
+
+/**
+ * @param {Queue | null} queue
+ * @param {string} channelId
+ * @returns {boolean}  true when this channel is the one on screen.
+ */
+export function isCurrent(queue, channelId) {
+  return Boolean(queue) && currentChannel(queue)?.id === channelId;
+}
+
+/**
+ * Works out what starting a queue does. 'add' and 'replace' only differ while a queue exists; with
+ * no queue (for example it finished while the replace-or-add choice was showing) both are a plain
+ * start.
+ *
+ * @param {Queue | null} queue
+ * @param {any[]} channels
+ * @param {'new' | 'add' | 'replace'} mode
+ * @param {{ id: string, now: Date, userId?: string | null }} options
+ * @returns {{ queue: Queue, ended: Queue | null, added: number | null }}  `ended` is the queue
+ *   being replaced, to move to history. `added` is set when channels were added to `queue`.
+ */
+export function planStart(queue, channels, mode, { id, now, userId = null }) {
+  if (queue && mode === 'add') {
+    const { queue: next, added } = addChannels(queue, channels);
+    return { queue: next, ended: null, added };
+  }
+  return { queue: createQueue(channels, { id, now, userId }), ended: queue ?? null, added: null };
+}
+
+/**
+ * Tracks follow checks per channel, so a check still running for one channel never blocks the
+ * next channel's check, and two checks of the same channel never overlap. Automatic checks of the
+ * same channel closer together than `minIntervalMs` are dropped; manual checks ignore that.
+ *
+ * @param {{ minIntervalMs: number }} options
+ */
+export function createCheckGate({ minIntervalMs }) {
+  const running = new Set();
+  const lastAuto = new Map();
+  return {
+    /** @returns {boolean}  true when the caller may start a check; call finish() when it settles. */
+    tryStart(channelId, { manual = false, now }) {
+      if (running.has(channelId)) {
+        return false;
+      }
+      if (!manual) {
+        const last = lastAuto.get(channelId);
+        if (last !== undefined && now - last < minIntervalMs) {
+          return false;
+        }
+        lastAuto.set(channelId, now);
+      }
+      running.add(channelId);
+      return true;
+    },
+    finish(channelId) {
+      running.delete(channelId);
+    },
+    isRunning(channelId) {
+      return running.has(channelId);
+    },
+  };
+}
+
+/**
+ * Records that the user opened this channel on Twitch, so returning to the page triggers a check.
+ *
+ * @param {Queue} queue
+ * @param {string} channelId
+ * @returns {Queue}
+ */
+export function markOpened(queue, channelId) {
+  return queue.openedId === channelId ? queue : { ...queue, openedId: channelId };
+}
+
+/**
+ * Reads a Get Followed Channels response made with user_id and broadcaster_id.
+ *
+ * @param {any} body
+ * @param {string} channelId
+ * @returns {boolean}  true when the user still follows the channel.
+ */
+export function isStillFollowed(body, channelId) {
+  if (!isObject(body) || !Array.isArray(body.data)) {
+    throw new Error('Twitch returned an unexpected response for the follow check.');
+  }
+  return body.data.some((row) => isObject(row) && row.broadcaster_id === channelId);
+}
+
+/**
+ * Validates a stored queue.
+ *
+ * @param {any} raw
+ * @returns {Queue}
+ * @throws {Error} when the value is not a usable queue.
+ */
+export function parseQueue(raw) {
+  if (!isObject(raw) || raw.version !== QUEUE_VERSION || typeof raw.id !== 'string' || !isDateString(raw.createdAt)) {
+    throw new Error('Stored queue is not readable.');
+  }
+  if (!Array.isArray(raw.channels) || raw.channels.length === 0) {
+    throw new Error('Stored queue has no channels.');
+  }
+  const seen = new Set();
+  const channels = raw.channels.map((item) => {
+    const channel = normalizeChannel(item);
+    if (!channel || !STATUSES.has(item.status) || seen.has(channel.id)) {
+      throw new Error('Stored queue has an unreadable channel.');
+    }
+    seen.add(channel.id);
+    return { ...channel, status: item.status };
+  });
+  const openedId =
+    typeof raw.openedId === 'string' && channels.some((ch) => ch.id === raw.openedId && ch.status === STATUS.pending)
+      ? raw.openedId
+      : null;
+  return { version: QUEUE_VERSION, id: raw.id, userId: readUserId(raw), createdAt: raw.createdAt, openedId, channels };
+}
+
+/**
+ * Reads a queue value from storage (already JSON-parsed), for example one another tab wrote.
+ *
+ * @param {any} raw  The stored value; null or undefined when the key is missing.
+ * @returns {{ queue: Queue | null, error: boolean }}  `error` when a value is present but unusable.
+ */
+export function parseStoredQueue(raw) {
+  if (raw === null || raw === undefined) {
+    return { queue: null, error: false };
+  }
+  try {
+    return { queue: parseQueue(raw), error: false };
+  } catch {
+    return { queue: null, error: true };
+  }
+}
+
+/**
+ * Like parseStoredQueue, from the raw JSON text a `storage` event carries.
+ *
+ * @param {string | null} text
+ * @returns {{ queue: Queue | null, error: boolean }}
+ */
+export function parseQueueText(text) {
+  if (text === null) {
+    return { queue: null, error: false };
+  }
+  try {
+    return parseStoredQueue(JSON.parse(text));
+  } catch {
+    return { queue: null, error: true };
+  }
+}
+
+/**
+ * Turns a queue into a history entry. Channels never reached (still pending, when the queue was
+ * ended early) are recorded as skipped.
+ *
+ * @param {Queue} queue
+ * @param {{ now: Date }} options
+ * @returns {HistoryEntry}
+ */
+export function buildHistoryEntry(queue, { now }) {
+  return {
+    version: QUEUE_VERSION,
+    id: queue.id,
+    userId: queue.userId ?? null,
+    createdAt: queue.createdAt,
+    finishedAt: now.toISOString(),
+    channels: queue.channels.map(({ id, login, displayName, profileImageUrl, status }) => ({
+      id,
+      login,
+      displayName,
+      profileImageUrl,
+      outcome: status === STATUS.done ? OUTCOME.unfollowed : OUTCOME.skipped,
+    })),
+  };
+}
+
+/**
+ * True when the queue holds anything worth keeping in history: at least one channel the user
+ * unfollowed or skipped. A queue ended before any step is just dropped.
+ *
+ * @param {Queue} queue
+ */
+export function hasActivity(queue) {
+  return queue.channels.some((ch) => ch.status !== STATUS.pending);
+}
+
+/**
+ * @param {any} raw
+ * @returns {HistoryEntry | null}
+ */
+function parseHistoryEntry(raw) {
+  if (
+    !isObject(raw) ||
+    typeof raw.id !== 'string' ||
+    !isDateString(raw.createdAt) ||
+    !isDateString(raw.finishedAt) ||
+    !Array.isArray(raw.channels)
+  ) {
+    return null;
+  }
+  const channels = [];
+  for (const item of raw.channels) {
+    const channel = normalizeChannel(item);
+    if (!channel || !OUTCOMES.has(item.outcome)) {
+      return null;
+    }
+    channels.push({ ...channel, outcome: item.outcome });
+  }
+  return {
+    version: QUEUE_VERSION,
+    id: raw.id,
+    userId: readUserId(raw),
+    createdAt: raw.createdAt,
+    finishedAt: raw.finishedAt,
+    channels,
+  };
+}
+
+/**
+ * Validates stored history. Unreadable entries are dropped; `dropped` says how many.
+ *
+ * @param {any} raw
+ * @returns {{ entries: HistoryEntry[], dropped: number }}  entries newest first.
+ */
+export function parseHistory(raw) {
+  if (raw === null || raw === undefined) {
+    return { entries: [], dropped: 0 };
+  }
+  if (!Array.isArray(raw)) {
+    return { entries: [], dropped: 1 };
+  }
+  const entries = [];
+  let dropped = 0;
+  for (const item of raw) {
+    const entry = parseHistoryEntry(item);
+    if (entry) {
+      entries.push(entry);
+    } else {
+      dropped += 1;
+    }
+  }
+  // Two tabs finishing the same queue can each save it; keep the newest copy of each id.
+  const seen = new Set();
+  const unique = sortHistory(entries).filter((entry) => {
+    if (seen.has(entry.id)) {
+      return false;
+    }
+    seen.add(entry.id);
+    return true;
+  });
+  return { entries: unique, dropped };
+}
+
+/**
+ * @param {HistoryEntry[]} entries
+ * @returns {HistoryEntry[]}  A copy, newest finishedAt first.
+ */
+export function sortHistory(entries) {
+  return entries.slice().sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt));
+}
+
+/**
+ * @param {HistoryEntry[]} entries
+ * @param {HistoryEntry} entry
+ * @returns {HistoryEntry[]}  Replaces an entry with the same id, then sorts newest first.
+ */
+export function addHistoryEntry(entries, entry) {
+  return sortHistory([entry, ...entries.filter((e) => e.id !== entry.id)]);
+}
+
+/**
+ * @param {HistoryEntry[]} entries
+ * @param {string} entryId
+ * @returns {HistoryEntry[]}
+ */
+export function removeHistoryEntry(entries, entryId) {
+  return entries.filter((e) => e.id !== entryId);
+}
+
+/**
+ * Marks a skipped channel in a saved queue as unfollowed, for a follow check that confirmed the
+ * unfollow after the queue was already finished or replaced.
+ *
+ * @param {HistoryEntry[]} entries
+ * @param {string} entryId  The queue id the check started under.
+ * @param {string} channelId
+ * @returns {{ entries: HistoryEntry[], changed: boolean }}
+ */
+export function markHistoryUnfollowed(entries, entryId, channelId) {
+  let changed = false;
+  const next = entries.map((entry) => {
+    if (entry.id !== entryId) {
+      return entry;
+    }
+    const channels = entry.channels.map((ch) => {
+      if (ch.id !== channelId || ch.outcome !== OUTCOME.skipped) {
+        return ch;
+      }
+      changed = true;
+      return { ...ch, outcome: OUTCOME.unfollowed };
+    });
+    return changed ? { ...entry, channels } : entry;
+  });
+  return { entries: changed ? next : entries, changed };
+}
+
+/**
+ * @param {{ channels: Array<{ outcome: string }> }} entry
+ * @returns {{ unfollowed: number, skipped: number }}
+ */
+export function historyCounts(entry) {
+  let unfollowed = 0;
+  for (const ch of entry.channels) {
+    if (ch.outcome === OUTCOME.unfollowed) unfollowed += 1;
+  }
+  return { unfollowed, skipped: entry.channels.length - unfollowed };
+}
