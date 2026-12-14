@@ -43,13 +43,13 @@ export const OUTCOME = Object.freeze({
  * `started` is saved before the block is sent, so an interrupted run can always undo it.
  */
 export const BLOCK = Object.freeze({
-  /** The app blocked it, or was about to, and has not seen the follow go away yet. */
+  /** The app blocked them, or was about to, and has not seen the follow go away yet. */
   started: 'started',
-  /** The app blocked it and the follow is gone; the unblock has not gone through yet. */
+  /** The app blocked them and the follow is gone; the unblock has not gone through yet. */
   removed: 'removed',
-  /** The user had already blocked it, so the app never unblocks it. */
+  /** The user had already blocked them, so the app never unblocks them. */
   existing: 'existing',
-  /** The app blocked it and the user asked to keep it that way. */
+  /** The app blocked them and the user asked to keep them that way. */
   kept: 'kept',
 });
 
@@ -256,7 +256,7 @@ export function toManual(queue) {
 }
 
 /**
- * Records why a channel is blocked, or with null that it is not.
+ * Records why a channel is blocked, or with null that they are not.
  *
  * @param {Queue | null} queue
  * @param {string} channelId
@@ -275,7 +275,7 @@ export function setBlock(queue, channelId, block) {
 }
 
 /**
- * True when the app blocked this channel, or may have, and still has to unblock it.
+ * True when the app blocked this channel, or may have, and still has to unblock them.
  *
  * @param {QueueChannel | null | undefined} channel
  */
@@ -285,14 +285,14 @@ export function needsUnblock(channel) {
 
 /**
  * Marks a channel done after the API confirmed the follow is gone. Unlike markDone this also
- * upgrades a skipped channel: the user skipped it while the check was running, but the unfollow
+ * upgrades a skipped channel: the user skipped them while the check was running, but the unfollow
  * happened, so history should say so.
  *
  * @param {Queue | null} queue  The queue as it is now, after the check settled.
  * @param {string} channelId
  * @returns {{ queue: Queue | null, outcome: 'done' | 'upgraded' | 'unchanged' | 'absent' }}
- *   `done`: it was pending (the normal path, the queue moves on). `upgraded`: it was skipped and is
- *   now done. `unchanged`: it was already done. `absent`: no queue, or the queue was replaced and no
+ *   `done`: they were pending (the normal path, the queue moves on). `upgraded`: they were skipped
+ *   and are now done. `unchanged`: they were already done. `absent`: no queue, or the queue was replaced and no
  *   longer holds the channel.
  */
 export function confirmUnfollowed(queue, channelId) {
@@ -746,8 +746,8 @@ export function historyCounts(entry) {
 
 /**
  * Finds channels across every queue in history. A channel that went through several queues is
- * returned once, as its most recent record, so the outcome and login are the latest known. Older
- * records still count for matching, so a renamed channel can be found under its old name.
+ * returned once, as their most recent record, so the outcome and login are the latest known. Older
+ * records still count for matching, so a renamed channel can be found under their old name.
  *
  * @param {HistoryEntry[]} entries
  * @param {string} query  Matched against display name and login, ignoring case and outer spaces.

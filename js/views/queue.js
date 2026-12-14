@@ -10,7 +10,7 @@
  * EVENTS.unfollowed fires, and the queue moves on. Finished or ended queues go to KEYS.history.
  *
  * An automatic queue (js/views/queue-auto.js) instead blocks each channel, which removes the follow,
- * then unblocks it unless the user ticked "Keep blocked". It needs an extra permission (ctx.blocks),
+ * then unblocks them unless the user ticked "Keep blocked". It needs an extra permission (ctx.blocks),
  * starts only after a confirmation, and after a reload waits for the user to resume it. History can
  * block and unblock channels with the same permission, and can be exported to a file and imported again.
  *
@@ -442,17 +442,19 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
     const count = plural(channels.length, 'channel', 'channels');
     const all = kept === channels.length;
     const body = [
-      `Twitch doesn't let apps unfollow channels for you, so we ${all ? '' : 'briefly '}block each one instead. That removes your follow, and if they follow you, it removes theirs too.`,
+      `Ink Sweep will block ${channels.length === 1 ? 'this channel' : 'each channel'} on Twitch. Blocking makes you both unfollow each other: you stop following them, and if they follow you, they stop following you.`,
     ];
     if (all) {
-      body.push(`${kept === 1 ? 'This channel' : 'All channels'} will remain blocked after the process is complete.`);
+      body.push(`You chose "Keep blocked" for ${kept === 1 ? 'this channel' : 'all of them'}, so they stay blocked afterwards.`);
     } else if (kept > 0) {
       body.push(
-        `${plural(kept, 'channel', 'channels')} will remain blocked after the process is complete.`,
-        'We unblock the rest right away, but that doesn\'t bring back either follow.',
+        `You chose "Keep blocked" for ${plural(kept, 'channel', 'channels')}, so they stay blocked afterwards.`,
+        'The rest are unblocked once the follow is gone. Unblocking doesn\'t bring back either follow.',
       );
     } else {
-      body.push('We unblock each channel right away, but that doesn\'t bring back either follow.');
+      body.push(
+        `${channels.length === 1 ? 'They are' : 'Each one is'} then unblocked once the follow is gone. Unblocking doesn't bring back either follow.`,
+      );
     }
     return ctx.confirm({
       title: `Unfollow ${count} automatically?`,
@@ -580,7 +582,7 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
 
     const updated = queue?.id === queueId ? setBlock(queue, channel.id, block) : null;
     if (updated) {
-      // Another tab may have skipped it meanwhile, but the unfollow happened.
+      // Another tab may have skipped them meanwhile, but the unfollow happened.
       setQueue(confirmUnfollowed(updated, channel.id).queue, { focusCurrent: false });
     } else {
       // Another tab ended the queue meanwhile; fix its history entry.
@@ -766,7 +768,7 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
       setQueue(next);
     } else if (outcome === 'upgraded') {
       // Skipped while the check ran, but the unfollow went through: record it as unfollowed.
-      ctx.announce(`${channel.displayName} was unfollowed, so it is marked as unfollowed instead of skipped.`);
+      ctx.announce(`${channel.displayName} was unfollowed, so they are marked as unfollowed instead of skipped.`);
       setQueue(next, { focusCurrent: false });
     }
     if (replaced) {
@@ -826,7 +828,7 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
       title: 'End this queue now?',
       body: [
         'Channels you haven\'t reached yet are saved to history as skipped.',
-        ...(needsUnblock(current) ? [`${current.displayName} may still be blocked. You can unblock it from History.`] : []),
+        ...(needsUnblock(current) ? [`${current.displayName} may still be blocked. You can unblock them from History.`] : []),
       ],
       confirm: 'End queue',
       danger: true,
@@ -1062,8 +1064,8 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
         'fieldset',
         {},
         el('legend', { text: 'How to unfollow' }),
-        option(false, 'Manually.', 'Open each channel on Twitch and unfollow it yourself.'),
-        option(true, 'Automatically.', 'Ink Sweep unfollows them for you by blocking, then unblocking.'),
+        option(false, 'Manually.', 'Open each channel on Twitch and unfollow them yourself.'),
+        option(true, 'Automatically.', 'Ink Sweep blocks each channel, which makes you both unfollow each other, then unblocks them unless you tick "Keep blocked".'),
       ),
       autoMode ? buildAutoInfo(allowed) : null,
       allowed ? el('p', { className: 'queue-counts' }, 'Ink Sweep can manage your block list. ', drop) : null,
@@ -1076,18 +1078,17 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
       { className: 'queue-auto-info', id: 'queue-auto-info' },
       el('h3', { className: 'queue-subheading', text: 'How automatic unfollowing works' }),
       el('p', {
-        text: 'Twitch doesn\'t let apps unfollow channels for you, so we briefly block each one instead. That removes your follow, and then we unblock them.',
+        text: 'Twitch doesn\'t let apps unfollow channels for you, so Ink Sweep blocks each one instead. For each channel:',
       }),
       el(
-        'ul',
+        'ol',
         {},
-        el('li', { text: 'If a channel follows you, that follow is removed too. Unblocking doesn\'t bring back either follow.' }),
-        el('li', { text: 'Channels you mark "Keep blocked" stay blocked until you unblock them, in the History tab or on Twitch.' }),
-        el('li', { text: 'Channels you\'ve already blocked stay blocked.' }),
-        allowed
-          ? null
-          : el('li', { text: 'Ink Sweep needs permission to manage your block list. Twitch will ask you to approve it.' }),
+        el('li', { text: 'Ink Sweep blocks them on your Twitch account.' }),
+        el('li', {}, el('strong', { text: 'You both unfollow each other.' }), ' You stop following them, and if they follow you, they stop following you.'),
+        el('li', { text: 'Ink Sweep then unblocks them, unless you ticked "Keep blocked" or had already blocked them yourself. Unblocking doesn\'t bring back either follow.' }),
       ),
+      el('p', { text: 'You can unblock channels you kept blocked at any time, in the History tab or on Twitch.' }),
+      allowed ? null : el('p', { text: 'Ink Sweep needs permission to manage your block list. Twitch will ask you to approve it.' }),
       el('p', { text: 'Prefer not to? Manual mode never blocks anyone.' }),
     );
   }
@@ -1165,11 +1166,11 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
       case 'checking':
         return 'Checking whether you still follow this channel...';
       case 'followed':
-        return 'You still follow this channel. Unfollow on Twitch and come back, re-check, or skip it.';
+        return 'You still follow this channel. Unfollow on Twitch and come back, re-check, or skip them.';
       case 'error':
         return 'The follow check failed. Try Re-check, or skip this channel.';
       default:
-        return 'Open the channel on Twitch, unfollow it there, then come back to this page.';
+        return 'Open the channel on Twitch, unfollow them there, then come back to this page.';
     }
   }
 
@@ -1381,7 +1382,7 @@ export function initQueueView({ queueRoot, historyRoot }, ctx) {
             'aria-label': `${gone ? 'Re-follow' : 'Open'} ${ch.displayName} on Twitch (opens in a new tab)`,
             text: gone ? 'Re-follow' : 'Open',
           }),
-          // A skipped channel is one the user kept following, so it can only be unblocked.
+          // A skipped channel is one the user kept following, so they can only be unblocked.
           gone || ch.blocked ? buildBlockToggle(ch) : null,
         ),
       );

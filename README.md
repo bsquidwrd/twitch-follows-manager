@@ -8,14 +8,14 @@ Early development. See Development below to run it locally.
 
 ## Features
 
-- Log in with Twitch and see every channel you follow, with its profile picture, username, offline image, follow date, and how long you've followed it.
+- Log in with Twitch and see every channel you follow, with their profile picture, username, offline image, follow date, and how long you've followed them.
 - See which channels are live right now, and filter the list to live or offline channels.
 - Search by username, sort by follow date, and switch between a detailed list and a grid of small squares.
 - Select every channel that matches your search and filter at once.
 - Load each channel's latest VOD and its date when you want them, or see "No VODs" when there isn't one. This can take a few seconds, or longer if you follow a lot of channels.
 - Follows, the unfollow queue, and history each have their own tab. The Queue tab shows how far along you are from any tab.
-- Select channels, review them in the Queue tab, then work through them one at a time. The queue opens each channel in a new tab, then checks that the unfollow went through before marking it done.
-- Or let the queue unfollow for you. Automatic mode is optional: it blocks each channel, which removes the follow, then unblocks it unless you choose to keep it blocked. You can stop it at any time.
+- Select channels, review them in the Queue tab, then work through them one at a time. The queue opens each channel in a new tab, then checks that the unfollow went through before marking them done.
+- Or let the queue unfollow for you. Automatic mode is optional: it blocks each channel, which makes you both unfollow each other, then unblocks them unless you choose to keep them blocked. You can stop it at any time.
 - Block or unblock channels from your history.
 - Keep a history of past queues, and search it by display name or login to find and re-follow a channel later.
 - Export your history to a file, and import it again after a browser reset or on another device.
@@ -40,7 +40,7 @@ The full policy is at [follows.bsquidwrd.dev/privacy.html](https://follows.bsqui
 Twitch removed the API endpoints for following and unfollowing channels in July 2021, so no app using the official API can unfollow a channel directly. There are two ways to work through a queue:
 
 - **Manual (the default).** One click to open the channel, one click on Unfollow, and the app tracks the rest. It never blocks anyone.
-- **Automatic.** The app blocks each channel, checks that the follow is gone, then unblocks it. Blocking removes follows in both directions, so a channel that follows you stops following you too, and unblocking does not bring either follow back. Channels you had already blocked stay blocked. If a run is interrupted, the app offers to finish it on your next visit.
+- **Automatic.** The app blocks each channel, checks that the follow is gone, then unblocks them unless you ticked "Keep blocked". Blocking makes you both unfollow each other: you stop following them, and if they follow you, they stop following you. Unblocking does not bring either follow back. Channels you had already blocked stay blocked. If a run is interrupted, the app offers to finish it on your next visit.
 
 ## How it works
 
