@@ -250,7 +250,7 @@
   background: var(--bg);
 }
 
-.queue-auto-info ul {
+.queue-auto-info ol {
   margin: 0;
   padding-left: 1.25rem;
 }

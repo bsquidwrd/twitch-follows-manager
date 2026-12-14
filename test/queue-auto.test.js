@@ -64,7 +64,7 @@ test('blocks, confirms the follow is gone, then unblocks, saving before each cha
   assert.equal(t.state.blocked, false);
 });
 
-test('keepBlocked leaves the channel blocked, even when it is no longer followed', async () => {
+test('keepBlocked leaves the channel blocked, even when they are no longer followed', async () => {
   for (const followed of [true, false]) {
     const t = twitch({ followed });
     assert.deepEqual(await run(channel({ keepBlocked: true }), t), { block: 'kept', unfollowed: 1 });

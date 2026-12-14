@@ -409,7 +409,7 @@ test('searchHistory matches display name or login, ignoring case and outer space
   assert.deepEqual(ids('   '), []);
 });
 
-test('searchHistory returns each channel once, as its latest record, newest first', () => {
+test('searchHistory returns each channel once, as their latest record, newest first', () => {
   const older = historyEntry('q1', '2026-11-01T00:00:00Z', [
     { ...ch(1), login: 'old_name', displayName: 'Old_Name', outcome: OUTCOME.unfollowed },
     { ...ch(2), login: 'name_two', displayName: 'Name_Two', outcome: OUTCOME.unfollowed },
@@ -422,7 +422,7 @@ test('searchHistory returns each channel once, as its latest record, newest firs
     ['1', 'renamed', OUTCOME.skipped, newer.finishedAt],
     ['2', 'name_two', OUTCOME.unfollowed, older.finishedAt],
   ]);
-  // Found by the name it had in the older queue.
+  // Found by the name they had in the older queue.
   assert.deepEqual(searchHistory([older, newer], 'old_name').map((c) => c.login), ['renamed']);
 });
 
