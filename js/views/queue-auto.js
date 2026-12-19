@@ -89,7 +89,7 @@ export async function autoUnfollow(channel, { api, userId, saveBlock, onUnfollow
         await api.del('/users/blocks', target, { signal });
         setBlock(null);
       }
-      throw new Error(`Twitch still shows you following ${channel.displayName} after it was blocked.`);
+      throw new Error(`Twitch still shows you following ${channel.displayName} after they were blocked.`);
     }
   }
 
